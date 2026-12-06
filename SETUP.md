@@ -122,6 +122,27 @@ sudo rm -- /etc/apparmor.d/strands-box-trampoline
 sudo rm -r -- /opt/strands-box
 ```
 
+To give a boxed `claude` your skill plugins and let it use tools without a prompt for each one, create its sandbox settings once per machine. Box is the boundary here: the agent can only reach what `agents.claude.box` grants. Skills, `CLAUDE.md` and the plugin cache are already granted read-only by the repository defaults.
+
+```bash
+dir=~/.local/share/multi-agent-router/box-home/claude/.claude
+mkdir -p "$dir" && chmod 700 "$dir"
+cat > "$dir/settings.json" <<EOF
+{
+  "enabledPlugins": { "apex@oracle-skills": true, "db@oracle-skills": true, "oci@oracle-skills": true },
+  "permissions": { "allow": [
+    "Read(/$HOME/.claude/plugins/cache/**)", "Read(/$HOME/.claude/skills/**)", "Read(~/.claude/skills/**)",
+    "Bash", "Edit", "Write"
+  ] }
+}
+EOF
+chmod 600 "$dir/settings.json"
+```
+
+List only plugins you have installed. If the sandbox home already has a real `skills` directory (from an earlier boxed run), move it aside first, because the router links `~/.claude/skills` there and refuses to replace a directory.
+
+Check: `ask-agent -a claude -m haiku --backend box -C "$(mktemp -d)" "Invoke the db:db skill and quote its first heading"` answers with the heading.
+
 The uninstall does not remove sandbox homes or telemetry. See [Box backend settings](README.md#box-backend-sandboxed-runs) for their locations.
 
 ## 7. Private policy file (optional, per site)

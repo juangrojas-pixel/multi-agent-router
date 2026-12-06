@@ -224,7 +224,9 @@
           "daily-cloudcode-pa.googleapis.com:443",
           "www.googleapis.com:443"
         ],
-        "auth_files": ["~/.gemini/antigravity-cli/antigravity-oauth-token"]
+        "auth_files": [
+          "~/.gemini/antigravity-cli/antigravity-oauth-token"
+        ]
       },
       "version_cmd": [
         "agy",
@@ -279,7 +281,10 @@
       "description": "OpenCode with a free model (build agent); executes easy, well-specified tasks",
       "command": "opencode",
       "box": {
-        "network": ["opencode.ai:443", "models.opencode.ai:443"]
+        "network": [
+          "opencode.ai:443",
+          "models.opencode.ai:443"
+        ]
       },
       "version_cmd": [
         "opencode",
@@ -406,7 +411,15 @@
           "{model}"
         ]
       },
-      "description": "Claude Code in print mode; explicit use only (-a claude -m haiku|sonnet|opus), never in tiers or roles; shares the orchestrator quota"
+      "description": "Claude Code in print mode; explicit use only (-a claude -m haiku|sonnet|opus), never in tiers or roles; shares the orchestrator quota",
+      "box": {
+        "network": [
+          "api.anthropic.com:443"
+        ],
+        "auth_files": [
+          "~/.claude/.credentials.json"
+        ]
+      }
     }
   },
   "routing": {

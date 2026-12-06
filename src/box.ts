@@ -139,7 +139,8 @@ export async function boxRun(id: string, config: Config, args: string[], timeout
     ].join("\n"), { mode: 0o600 });
     writeFileSync(join(runDir, "policy.dw"), networkPolicy(agent.box.network ?? []), { mode: 0o600 });
     const result = await launch(box, ["run", "--config", configPath], timeout);
-    const records = join(privateDir, "telemetry/records.jsonl");
+    // Box v0.4.0 writes its default telemetry target under <box_dir>/private/telemetry/.
+    const records = join(privateDir, "private/telemetry/records.jsonl");
     try {
       if (lstatSync(records).isFile()) {
         const telemetry = join(root, "telemetry");

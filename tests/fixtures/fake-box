@@ -10,7 +10,7 @@ config = Path(sys.argv[3])
 settings = tomllib.loads(config.read_text())
 policy = config.with_name(settings['policy']).read_text()
 Path(os.environ['FAKE_BOX_CAPTURE']).write_text(json.dumps(dict(path=str(config), settings=settings, policy=policy)))
-telemetry = Path(settings['box_dir']) / 'telemetry' / 'records.jsonl'
+telemetry = Path(settings['box_dir']) / 'private' / 'telemetry' / 'records.jsonl'
 telemetry.parent.mkdir(parents=True)
 telemetry.write_text('{"event":"stub"}\n')
 agent = settings['agent']

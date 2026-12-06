@@ -62,7 +62,7 @@ export const register: Register = on => {
     policy = guidance || mergedGeneral || general
     void (async () => {
       try {
-        const { exitCode, stdout } = await $.process.run([`/bin/ask-agent-ts`, 'status'], {
+        const { exitCode, stdout } = await $.process.run([`${$.plugin.root}/bin/ask-agent-ts`, 'status'], {
           timeoutMs: 90_000,
         })
         if (exitCode !== 0 || !stdout.trim()) return

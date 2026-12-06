@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stand-in for agy: `-p PROMPT --output-format json ...`. Answers /usage from $STUB_USAGE.
 if [[ "${2:-}" == "/usage" ]]; then
+  [[ -n "${STUB_USAGE_COUNT:-}" ]] && echo x >> "$STUB_USAGE_COUNT"
   cat "$STUB_USAGE"
   exit 0
 fi

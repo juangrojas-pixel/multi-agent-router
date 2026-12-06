@@ -1,12 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { agentEnv, buildAgent, commandArgs, parseMeta, parseOutput } from "./agents.ts";
 import type { Config } from "./config.ts";
 import { hcRun, type ProcessResult } from "./hc.ts";
 import { herdrRun } from "./herdr.ts";
 import { liveRun } from "./live.ts";
 import { boxRun } from "./box.ts";
-import { changedFiles, cooldown, gitSnapshot, readCache, record, setCooldown } from "./state.ts";
+import { changedFiles, cooldown, gitSnapshot, readCache, record, setCooldown, stateDir } from "./state.ts";
 
 // A refusal of one model (not the agent's quota): that run fails, the agent stays available.
 // Explicit quota/rate-limit wording always wins so real quota exhaustion still sets a cooldown.
@@ -52,7 +53,31 @@ type UsageBucket = { remaining_fraction: number; reset_time: string };
 type UsageGroup = { name: string; buckets?: UsageBucket[] };
 
 // agy's usage report (costs no tokens): its exit status (142 on timeout) and stdout.
+// A successful report is reused for USAGE_TTL_MS: the call takes 6-8 s, quotas move slowly,
+// and status, readiness checks and every agy run would otherwise each pay for it.
+const USAGE_TTL_MS = 120_000;
+
 export function agyUsage(command: string): { status: number; stdout: string } {
+  const file = join(stateDir(), "agy-usage.json");
+  try {
+    const cached = JSON.parse(readFileSync(file, "utf8"));
+    if (cached?.command === command && typeof cached.stdout === "string" && Date.now() - cached.ts < USAGE_TTL_MS && cached.ts <= Date.now()) {
+      return { status: 0, stdout: cached.stdout };
+    }
+  } catch { /* no usable cache: ask agy */ }
+  const fresh = agyUsageLive(command);
+  if (fresh.status === 0) {
+    try {
+      mkdirSync(stateDir(), { recursive: true });
+      const temp = `${file}.${process.pid}`;
+      writeFileSync(temp, JSON.stringify({ ts: Date.now(), command, stdout: fresh.stdout }));
+      renameSync(temp, file);
+    } catch { /* caching is best effort */ }
+  }
+  return fresh;
+}
+
+export function agyUsageLive(command: string): { status: number; stdout: string } {
   const usage = spawnSync(command, ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"], {
     encoding: "utf8",
     timeout: 45_000,

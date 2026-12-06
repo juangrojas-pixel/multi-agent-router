@@ -84,6 +84,18 @@ test("status prints the same table as the bash router", () => {
   assert.deepEqual(bash(["status"], s.env), result);
 });
 
+test("status asks agy for its usage once and reuses it for two minutes", () => {
+  const s = statusConfig(USAGE);
+  const count = join(s.root, "usage-calls");
+  const env = { ...s.env, STUB_USAGE_COUNT: count };
+  const first = runCli(["status"], env);
+  assert.deepEqual(first, { stdout: STATUS, stderr: "", status: 0 });
+  assert.equal(readFileSync(count, "utf8"), "x\n");
+  const second = runCli(["status"], env);
+  assert.deepEqual(second, first);
+  assert.equal(readFileSync(count, "utf8"), "x\n");
+});
+
 test("status with an empty agy usage answer matches the bash router", () => {
   const s = statusConfig("");
   const result = runCli(["status"], s.env);

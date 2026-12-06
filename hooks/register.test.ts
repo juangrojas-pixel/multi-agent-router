@@ -88,7 +88,7 @@ test('the status line leaves out agents disabled on purpose and marks real probl
   const shown: string[] = []
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('process.run', (_: unknown, e: { argv: readonly string[] }) => {
-    if (e.argv.join(' ').endsWith('/bin/ask-agent status')) return { value: { exitCode: 0, stdout: `${status}\n`, stderr: '' } }
+    if (e.argv.join(' ').endsWith('/bin/ask-agent-ts status')) return { value: { exitCode: 0, stdout: `${status}\n`, stderr: '' } }
     return { value: { exitCode: 1, stdout: '', stderr: '' } }
   })
   on('ui.status', (_: unknown, text: unknown) => {

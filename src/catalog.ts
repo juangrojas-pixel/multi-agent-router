@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { Agent, Config } from "./config.ts";
 import { benchmarkCache, profileFor, refreshBenchmarks, type BenchmarkProfile, type BenchmarkCache } from "./benchmarks.ts";
-import { agyUsage } from "./run.ts";
+import { agyUsageLive } from "./run.ts";
 import { readCache, writeCache } from "./state.ts";
 
 type Model = {
@@ -62,7 +62,7 @@ function parseModels(stdout: string, parse: string): Set<string> {
 
 function quotaByGroup(command: string): Map<string, number> {
   const fractions = new Map<string, number>();
-  const report = agyUsage(command);
+  const report = agyUsageLive(command); // catalog and preflight are explicit checks: always live
   if (report.status !== 0) return fractions;
   try {
     const groups = JSON.parse(report.stdout)?.command?.data?.groups;

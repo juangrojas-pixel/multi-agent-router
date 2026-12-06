@@ -437,17 +437,59 @@
           "api.anthropic.com:443"
         ],
         "auth_files": [
-          "~/.claude/.credentials.json"
+          "~/.claude/.credentials.json",
+          "~/.claude/CLAUDE.md",
+          "~/.claude/plugins/installed_plugins.json",
+          "~/.claude/plugins/known_marketplaces.json"
         ],
         "exec": [
+          "/usr/bin/basename",
           "/usr/bin/bash",
+          "/usr/bin/cat",
+          "/usr/bin/chmod",
+          "/usr/bin/cp",
+          "/usr/bin/cut",
           "/usr/bin/dash",
+          "/usr/bin/date",
+          "/usr/bin/diff",
+          "/usr/bin/dirname",
           "/usr/bin/env",
+          "/usr/bin/find",
+          "/usr/bin/gawk",
           "/usr/bin/git",
-          "/usr/bin/node"
+          "/usr/bin/grep",
+          "/usr/bin/head",
+          "/usr/bin/ls",
+          "/usr/bin/mkdir",
+          "/usr/bin/mv",
+          "/usr/bin/node",
+          "/usr/bin/printf",
+          "/usr/bin/python3.12",
+          "/usr/bin/readlink",
+          "/usr/bin/realpath",
+          "/usr/bin/rg",
+          "/usr/bin/rm",
+          "/usr/bin/sed",
+          "/usr/bin/sort",
+          "/usr/bin/tail",
+          "/usr/bin/tee",
+          "/usr/bin/test",
+          "/usr/bin/touch",
+          "/usr/bin/tr",
+          "/usr/bin/uniq",
+          "/usr/bin/wc",
+          "/usr/bin/xargs"
         ],
         "env": [
           "SHELL"
+        ],
+        "home_links": [
+          "~/.claude/skills"
+        ],
+        "read": [
+          "~/.claude/plugins/cache",
+          "~/.claude/plugins/marketplaces",
+          "~/.claude/skills"
         ]
       }
     }

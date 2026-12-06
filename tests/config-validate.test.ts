@@ -185,7 +185,14 @@ for (const [extra, key, message] of [
   [{ box: { network: ["example.com"] } }, "box.network[0]", "must be host:port (port 1-65535)"],
   [{ box: { network: ["h:70000"] } }, "box.network[0]", "must be host:port (port 1-65535)"],
   [{ box: { write: ["relative"] } }, "box.write[0]", "must be absolute or start with ~/"],
+  [{ box: { exec: "/usr/bin/bash" } }, "box.exec", "must be an array of strings"],
+  [{ box: { exec: [9] } }, "box.exec[0]", "must be a string"],
+  [{ box: { exec: ["relative"] } }, "box.exec[0]", "must be absolute or start with ~/"],
   [{ box: { auth_files: ["/sample"] } }, "box.auth_files[0]", "must name a file under ~/"],
+  [{ box: { home_links: "~/.state" } }, "box.home_links", "must be an array of strings"],
+  [{ box: { home_links: ["/sample"] } }, "box.home_links[0]", "must name a directory under ~/"],
+  [{ box: { home_links: ["~/a/../b"] } }, "box.home_links[0]", "must name a directory under ~/"],
+  [{ box: { home_links: ["~/dir/"] } }, "box.home_links[0]", "must name a directory under ~/"],
   [{ backend: "bogus" }, "backend", "must be one of hc, herdr, live, box, subprocess"],
 ] as const) {
   test(`box config rejects ${key}: ${JSON.stringify(extra)}`, () => {
@@ -196,7 +203,10 @@ for (const [extra, key, message] of [
 }
 
 test("box is valid globally and per agent", () => {
-  const config = base({ backend: "box", agents: { one: agent({ backend: "box", box: {} }) } });
+  const config = base({
+    backend: "box",
+    agents: { one: agent({ backend: "box", box: { exec: ["/usr/bin/bash", "~/.local/bin/tool"], home_links: ["~/.agent/state"] } }) },
+  });
   const { env } = scratchConfig(config);
   assert.deepEqual(runCli(["config"], env), { status: 0, stdout: `${JSON.stringify(config, null, 2)}\n`, stderr: "" });
   assert.equal(existsSync(join(env.XDG_CACHE_HOME!, "multi-agent-router/runs.jsonl")), false);

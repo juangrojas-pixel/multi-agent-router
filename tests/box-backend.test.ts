@@ -46,7 +46,7 @@ test("box runs the full argv and records the same answer as a subprocess", () =>
   assert.deepEqual(settings.agent, {
     command: [s.executable, plain.stdout.trimEnd()], workspace: s.cwd,
     env: { HOME: home, PATH: "/usr/bin:/bin", STUB_ENV: 'quote " backslash \\ newline\n' },
-    filesystem: { read: [s.cwd, home, join(s.home, "read")], write: [s.cwd, home, join(s.home, "write")], read_file: [join(s.home, "auth/token")] },
+    filesystem: { read: [s.cwd, home, join(s.home, "read")], write: [s.cwd, home, join(s.home, "write")], read_file: [join(s.home, "auth/token")], exec: [] },
   });
   assert.deepEqual(policy.trim().split("\n\n"), [
     'permit (principal, action == Box::Action::"net:connect", resource)\nwhen { context.input.host == "example.com" && context.input.port == 443 };',
@@ -75,6 +75,8 @@ for (const [name, options, cause] of [
   ["no settings", { bare: true }, /agents\.stub\.box/],
   ["denied workspace", { deny: ["~/blocked"] }, /denied path/],
   ["denied grant via symlink", { deny: ["~/blocked"], box: { read: ["~/alias"] } }, /denied path/],
+  ["denied exec via symlink", { deny: ["~/blocked"], box: { exec: ["~/alias"] } }, /denied path/],
+  ["denied home_links via symlink", { deny: ["~/blocked"], box: { home_links: ["~/alias"] } }, /denied path/],
   ["missing agent executable", { commandMissing: true }, /agent executable not found/],
 ] as const) {
   test(`box refuses ${name}`, () => {
@@ -126,4 +128,58 @@ test("a box agent skipped before running still forces box on its fallback", () =
   assert.match(result.stderr, /skip stub/);
   assert.equal(existsSync(s.capture), true, "fallback must run inside box, not as a plain subprocess");
   assert.equal(s.captured().settings.agent.workspace, s.cwd);
+});
+
+test("box maps canonical box.exec paths into [agent.filesystem].exec and deduplicates", () => {
+  const s = setup({ box: { exec: ["~/bin/tool-link", "~/bin/tool"] } });
+  mkdirSync(join(s.home, "bin"));
+  writeFileSync(join(s.home, "bin/tool"), "#!/bin/sh\n", { mode: 0o700 });
+  symlinkSync(join(s.home, "bin/tool"), join(s.home, "bin/tool-link"));
+  assert.equal(s.run().status, 0);
+  assert.deepEqual(s.captured().settings.agent.filesystem.exec, [join(s.home, "bin/tool")]);
+});
+
+test("box symlinks box.home_links directories into the sandbox home using canonical targets", () => {
+  const s = setup({
+    box: {
+      read: ["~/linked-state"],
+      write: ["~/nested/agent"],
+      home_links: ["~/linked-state", "~/nested/agent"],
+    },
+  });
+  mkdirSync(join(s.home, "real-state"));
+  symlinkSync(join(s.home, "real-state"), join(s.home, "linked-state"));
+  mkdirSync(join(s.home, "nested/agent"), { recursive: true });
+  assert.equal(s.run().status, 0);
+  // Repeat run must stay idempotent when the matching symlink already exists.
+  assert.equal(s.run().status, 0);
+  const home = join(s.data, "multi-agent-router/box-home/stub");
+  assert.equal(readlinkSync(join(home, "linked-state")), join(s.home, "real-state"));
+  assert.equal(readlinkSync(join(home, "nested/agent")), join(s.home, "nested/agent"));
+  assert.ok(s.captured().settings.agent.filesystem.read.includes(join(s.home, "real-state")));
+  assert.ok(s.captured().settings.agent.filesystem.write.includes(join(s.home, "nested/agent")));
+});
+
+test("box refuses box.home_links that are ungranted, not directories, or collide with existing entries", () => {
+  const ungranted = setup({ box: { home_links: ["~/ungranted"] } });
+  mkdirSync(join(ungranted.home, "ungranted"));
+  const r1 = ungranted.run();
+  assert.equal(r1.status, 2);
+  assert.match(r1.stderr, /home link target is not granted in read or write/);
+  assert.equal(existsSync(ungranted.capture), false);
+
+  const notDir = setup({ box: { read: ["~/plain-file"], home_links: ["~/plain-file"] } });
+  writeFileSync(join(notDir.home, "plain-file"), "x");
+  const r2 = notDir.run();
+  assert.equal(r2.status, 2);
+  assert.match(r2.stderr, /home link source is not a directory/);
+  assert.equal(existsSync(notDir.capture), false);
+
+  const collide = setup({ box: { write: ["~/nested/agent"], home_links: ["~/nested/agent"] } });
+  mkdirSync(join(collide.home, "nested/agent"), { recursive: true });
+  mkdirSync(join(collide.data, "multi-agent-router/box-home/stub/nested/agent"), { recursive: true });
+  const r3 = collide.run();
+  assert.equal(r3.status, 2);
+  assert.match(r3.stderr, /home link already exists/);
+  assert.equal(existsSync(collide.capture), false);
 });

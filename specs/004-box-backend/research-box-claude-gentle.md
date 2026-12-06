@@ -132,4 +132,68 @@ With unmodified `agents.json` (`"command": "gentle-shell"`), no `box` JSON block
 
 ## 3. Additional finding in `src/box.ts`
 
-- **Telemetry archive path mismatch:** Strands Box v0.4.0 writes OTLP telemetry to `<box_dir>/private/telemetry/records.jsonl` (a nested `private/` subdirectory inside `box_dir`). `src/box.ts:142` checks `join(privateDir, "telemetry/records.jsonl")`, so `ENOENT` is always hit and Box telemetry is never archived into `${XDG_CACHE_HOME:-~/.cache}/multi-agent-router/box/telemetry/`.
+- **Telemetry archive path mismatch (fixed):** Strands Box v0.4.0 writes OTLP telemetry to `<box_dir>/private/telemetry/records.jsonl` (a nested `private/` subdirectory inside `box_dir`). `src/box.ts` now reads `join(privateDir, "private/telemetry/records.jsonl")`.
+
+## 4. Follow-up (2026-12-06): `box.exec`, `box.home_links`, `gentle-shell` working in Box, and shell-tool verification
+
+After user authorization (2026-12-06) to grant `gentle-shell` write access to its own login directory (`~/.gentle-shell/agent`) inside Box for non-client work, two generic per-agent `box` settings were added in `src/config.ts` and `src/box.ts`:
+
+- `box.exec`: absolute or `~/`-relative paths of extra executables, interpreters, or executable runtime directories, canonicalized and deduplicated into `[agent.filesystem].exec` (subject to the mandatory deny list and private-state overlap checks).
+- `box.home_links`: `~/`-relative directories symlinked into the sandbox `HOME` at the same relative path (using `O_NOFOLLOW` parent traversal), pointing to their canonical host target. The target must be a directory, pass the deny list, and be covered by `read` or `write`.
+
+### 4.1 `gentle-shell` in Box — Working (non-client use only)
+
+Shipped `agents.gentle-shell.box` in `agents.json` (unmodified `"command": "gentle-shell"`):
+
+```json
+{
+  "network": [
+    "chatgpt.com:443",
+    "auth.openai.com:443"
+  ],
+  "read": [
+    "~/.gentle-shell"
+  ],
+  "write": [
+    "~/.gentle-shell/agent"
+  ],
+  "home_links": [
+    "~/.gentle-shell/agent"
+  ],
+  "exec": [
+    "/usr/bin/dash",
+    "/usr/bin/bash",
+    "/usr/bin/env",
+    "/usr/bin/git",
+    "/usr/bin/node",
+    "~/.gentle-shell/runtime"
+  ],
+  "env": [
+    "GENTLE_SHELL_NO_AUTO_SETUP",
+    "SHELL"
+  ]
+}
+```
+
+Key findings:
+
+- **Version-independent bundled Node execution:** Strands Box v0.4.0 inspects ELF `DT_NEEDED` shared libraries for individual files in `exec`, not recursively for directories. Granting `"/usr/bin/node"` alongside `"~/.gentle-shell/runtime"` supplies the identical 7 shared libraries (`libdl.so.2`, `libstdc++.so.6`, `libm.so.6`, `libgcc_s.so.1`, `libpthread.so.0`, `libc.so.6`, `ld-linux-x86-64.so.2`) so `~/.gentle-shell/runtime/node-24.21.0/bin/node` runs without version-pinning `agents.json`.
+- **Network:** Box telemetry showed `chatgpt.com:443` `websocket:connect` denied (`<default-deny>`), after which `pi` transparently fell back to HTTPS POST (`http:request` to `chatgpt.com:443/backend-api/codex/responses`, permitted) and succeeded. `auth.openai.com:443` remains allowlisted for OAuth refresh.
+- **Auto-setup:** works both with `GENTLE_SHELL_NO_AUTO_SETUP=1` forwarded (clean stderr) and unset (non-fatal stderr notice when bundled `gentle-ai` hits `EACCES`, then continues to `OK`).
+- **Non-client scope:** host `~/.gentle-shell/agent/extensions/vce-guards.js` symlinks into `~/.claude/hooks/pi-extension/vce-guards.js`, which is outside Box grants and unreachable inside the sandbox.
+
+### 4.2 Shell-tool (`echo ok`) verification via `src/box.ts` (`boxRun`)
+
+Tested by importing `boxRun`, `loadConfig`, and `commandArgs` directly against `agents.json` in fresh `mktemp` workspaces (respecting `ASK_AGENT_DEPTH=1`):
+
+- **Critical Box shim finding:** Strands Box v0.4.0 prepends `<box_dir>/bin` (`bash`, `sh`, `zsh`, `python`, `python3` host-side socket shims) to `PATH`. **Do NOT add `shell:exec` / `fs:read` / `fs:write` permits to `policy.dw`:** verified experimentally that permitting those executes commands on the host side outside the mount namespace (exposing `~/.ssh`). Instead, leave `policy.dw` default-deny for shell/fs actions and forward `SHELL` (`env: ["SHELL"]`, `/bin/bash` -> `/usr/bin/bash`) plus `exec` grants so agents invoke `/bin/bash` directly inside the Linux mount namespace (verified: `/usr/bin/bash` inside Box cannot see `~/.ssh` or `~/clientes`, while `<box_dir>/bin/bash` stays denied).
+
+Observed end-to-end runs through `boxRun()` + `agents.json`:
+
+| Agent | Prompt | Model | Exit | Duration | Observed result |
+| --- | --- | --- | --- | --- | --- |
+| `gentle-shell` | `Reply with the single word OK` | `openai-codex/gpt-6.2-sol` | `0` | `21917 ms` | `OK` |
+| `gentle-shell` | Run `echo ok` via bash tool | `openai-codex/gpt-6.2-sol` | `0` | `25700 ms` | `ok` |
+| `claude` | Run `echo ok` via Bash tool (`--allowedTools Bash`) | `haiku` | `0` | `4223 ms` | `ok` (note: `--dangerously-skip-permissions` is rejected by Claude because Box maps the user to UID 0 inside the user namespace; `--allowedTools Bash` works) |
+| `agy` | Run `echo ok` via `run_command` | `gemini-4-hydrogen-high` | `0` | `25699 ms` | `run_command` failed in both modes: default sandbox `fork/exec /home/agente/.local/bin/agy: read-only file system` (Box mounts `/proc` read-only, blocking Go's `CLONE_NEWUSER` `uid_map` write); `BypassSandbox: true` `read unix @->@: recvmsg: operation not permitted` (proven directly with Python `socketpair`: Box v0.4.0 seccomp allows `recv` and returns `EPERM` on `recvmsg`). Prompt answers and file tools remain functional. |
+| `opencode` | Run `echo ok` via shell tool | `opencode/big-pickle` | `1` | `6671 ms` | Provider returned HTTP 429 `FreeUsageLimitError` (`retryAfterMs: 68008000`) before tool invocation. |

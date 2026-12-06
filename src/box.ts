@@ -51,7 +51,7 @@ function networkPolicy(network: string[]): string {
   return rules.size ? `${[...rules].join("\n\n")}\n` : "// No network grants.\n";
 }
 
-// Never follow a link created by an earlier sandbox when writing a host-side auth link.
+// Never follow a link created by an earlier sandbox when writing a host-side home link.
 function plainDirectory(path: string): void {
   try { mkdirSync(path, { mode: 0o700 }); } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -59,7 +59,7 @@ function plainDirectory(path: string): void {
   if (!lstatSync(path).isDirectory()) throw new Error(`not a plain directory: ${path}`);
 }
 
-function linkAuth(home: string, declared: string, source: string): void {
+function linkInHome(home: string, declared: string, source: string, kind: string): void {
   const parts = declared.slice(2).split("/");
   const name = parts.pop()!;
   const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -75,7 +75,7 @@ function linkAuth(home: string, declared: string, source: string): void {
     const link = `/proc/self/fd/${fd}/${name}`;
     try { symlinkSync(source, link); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (!lstatSync(link).isSymbolicLink() || readlinkSync(link) !== source) throw new Error(`auth link already exists: ${declared}`);
+      if (!lstatSync(link).isSymbolicLink() || readlinkSync(link) !== source) throw new Error(`${kind} link already exists: ${declared}`);
     }
   } finally {
     closeSync(fd);
@@ -110,23 +110,31 @@ export async function boxRun(id: string, config: Config, args: string[], timeout
     const home = grant(homePath);
     const read = [workspace, home, ...(agent.box.read ?? []).map((item) => grant(expand(item)))];
     const write = [workspace, home, ...(agent.box.write ?? []).map((item) => grant(expand(item)))];
+    const exec = [...new Set((agent.box.exec ?? []).map((item) => grant(expand(item))))];
     const auth = (agent.box.auth_files ?? []).map((item) => {
       const source = grant(expand(item));
       if (!statSync(source).isFile()) throw new Error(`auth source is not a regular file: ${item}`);
       if (write.some((dir) => overlaps(dir, source))) throw new Error(`auth file overlaps a writable grant: ${item}`);
       return { item, source };
     });
+    const homeLinks = (agent.box.home_links ?? []).map((item) => {
+      const source = grant(expand(item));
+      if (!statSync(source).isDirectory()) throw new Error(`home link source is not a directory: ${item}`);
+      if (![...read, ...write].some((dir) => contains(dir, source))) throw new Error(`home link target is not granted in read or write: ${item}`);
+      return { item, source };
+    });
     const root = canonical(resolve(stateDir(), "box"));
     if (deny.some((blocked) => overlaps(blocked, root))) throw new Error(`denied path: ${root}`);
-    if ([...read, ...write].some((dir) => overlaps(dir, root))) throw new Error(`Box private state overlaps a workspace or filesystem grant: ${root}`);
+    if ([...read, ...write, ...exec].some((dir) => overlaps(dir, root))) throw new Error(`Box private state overlaps a workspace or filesystem grant: ${root}`);
 
     mkdirSync(homeRoot, { recursive: true, mode: 0o700 });
     plainDirectory(homePath);
-    for (const { item, source } of auth) linkAuth(home, item, source);
+    for (const { item, source } of auth) linkInHome(home, item, source, "auth");
+    for (const { item, source } of homeLinks) linkInHome(home, item, source, "home");
     // Box creates a Unix socket under box_dir, and socket paths are limited to about 108 bytes,
     // so the run dir is a short private (0700) temp dir rather than one under the state dir.
     runDir = mkdtempSync(join(realpathSync(tmpdir()), "mar-box-"));
-    if ([...deny, ...read, ...write].some((dir) => overlaps(dir, runDir!))) throw new Error(`Box private state overlaps a workspace or filesystem grant: ${runDir}`);
+    if ([...deny, ...read, ...write, ...exec].some((dir) => overlaps(dir, runDir!))) throw new Error(`Box private state overlaps a workspace or filesystem grant: ${runDir}`);
     const privateDir = join(runDir, "private");
     const configPath = join(runDir, "box.toml");
     const forwarded = (agent.box.env ?? []).filter((key) => key !== "HOME" && key !== "PATH" && env[key] !== undefined);
@@ -135,7 +143,7 @@ export async function boxRun(id: string, config: Config, args: string[], timeout
       `name = ${quote(id)}`, `box_dir = ${quote(privateDir)}`, 'policy = "policy.dw"',
       "", "[agent]", `command = ${list([command, ...args])}`, `workspace = ${quote(workspace)}`,
       `env = { ${agentVars.map(([key, value]) => `${quote(key)} = ${quote(value)}`).join(", ")} }`,
-      "", "[agent.filesystem]", `read = ${list(read)}`, `write = ${list(write)}`, `read_file = ${list(auth.map(({ source }) => source))}`, "",
+      "", "[agent.filesystem]", `read = ${list(read)}`, `write = ${list(write)}`, `read_file = ${list(auth.map(({ source }) => source))}`, `exec = ${list(exec)}`, "",
     ].join("\n"), { mode: 0o600 });
     writeFileSync(join(runDir, "policy.dw"), networkPolicy(agent.box.network ?? []), { mode: 0o600 });
     const result = await launch(box, ["run", "--config", configPath], timeout);

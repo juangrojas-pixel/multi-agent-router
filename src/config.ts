@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 
 export type LiveDialog = { match: string; keys: string[] };
 export type LiveConfig = { args: string[]; model_args?: string[]; dialogs?: LiveDialog[] };
-const boxLists = ["network", "read", "write", "auth_files", "env"] as const;
+const boxLists = ["network", "read", "write", "exec", "auth_files", "home_links", "env"] as const;
 export type BoxConfig = Partial<Record<typeof boxLists[number], string[]>>;
 export const backends = ["hc", "herdr", "live", "box", "subprocess"];
 export const boxDestination = /^([a-zA-Z0-9.-]+):(\d{1,5})$/;
@@ -132,9 +132,10 @@ function validateBox(id: string, box: unknown): string | null {
         return port >= 1 && port <= 65535 ? null : "must be host:port (port 1-65535)";
       }
       if (field === "env") return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(item) ? null : "must be an environment variable name";
-      if (field === "auth_files") {
+      if (field === "auth_files" || field === "home_links") {
+        const kind = field === "auth_files" ? "file" : "directory";
         return item.startsWith("~/") && !item.includes("\0") && item.slice(2).split("/").every((part) => part && part !== "." && part !== "..")
-          ? null : "must name a file under ~/";
+          ? null : `must name a ${kind} under ~/`;
       }
       return pathError(item);
     });

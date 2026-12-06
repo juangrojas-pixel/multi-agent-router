@@ -9,14 +9,15 @@
 
 ## Outcome (`compliance.jsonl`, new, one line per directed turn)
 
-`{ts, session, rule, agent?, role?, outcome}`
+`{decision_ts, ts, session, rule, agent?, role?, outcome}`
 
 - `outcome`: `followed` | `skipped`.
+- `decision_ts`: the decision's `ts`; a decision with an outcome is settled and never checked again, so turns that log no decision of their own (slash commands) cannot reuse it.
 - Written by `route-check` under `enforce` = `log` or `block`.
 
 ## Hold marker (`held/<session>.json`, new, transient)
 
-`{ts, rule, agent?, role?}` — written on block, removed on the next stop of that session.
+`{ts, rule, agent?, role?, held_at}` (`ts` = decision time, `held_at` = hold time) — written on block, removed on the next stop of that session.
 
 ## Config (`agents.json` → `routing`) — extended
 

@@ -68,8 +68,8 @@ untouched() { quiet && [[ ! -e "$MARKER" && ! -e "$OUTCOMES" ]]; }
 result() {
   quiet && [[ ! -e "$MARKER" ]] && jq -es --arg outcome "$1" --arg rule "${2:-design}" \
     --argjson target "$3" '
-    length == 1 and (.[0] as $row | ($row.ts | type == "number") and
-      ($row | del(.ts)) == ({session:"session-1",rule:$rule,outcome:$outcome} + $target))' "$OUTCOMES" >/dev/null
+    length == 1 and (.[0] as $row | ($row.ts | type == "number") and ($row.decision_ts | type == "number") and
+      ($row | del(.ts, .decision_ts)) == ({session:"session-1",rule:$rule,outcome:$outcome} + $target))' "$OUTCOMES" >/dev/null
 }
 
 setup
@@ -173,6 +173,26 @@ stop
 check 'latest turn ignores previous Bash calls and blocks with role directive' $?
 stop true
 result skipped coding '{"role":"coder"}'; check 'role outcome preserves the role' $?
+
+# A settled decision is never checked again: a later turn that logged no decision of its own
+# (for example a slash command) inside the 120 s window is neither held nor recorded twice.
+setup
+bash_call 'ask-agent -a gentle-shell "plan"' >>"$TRANSCRIPT"
+stop
+result followed design '{"agent":"gentle-shell"}'; check 'directed turn records followed with decision_ts' $?
+prompt '/compact' >>"$TRANSCRIPT"
+stop
+[[ "$status" == 0 && ! -s "$STDOUT" && ! -e "$MARKER" ]] && result followed design '{"agent":"gentle-shell"}'
+check 'turn without its own decision reuses no settled directive' $?
+
+# The same holds after a hold: the skipped outcome settles the decision for later turns.
+setup
+stop
+stop true
+prompt '/compact' >>"$TRANSCRIPT"
+stop
+[[ "$status" == 0 && ! -s "$STDOUT" && ! -e "$MARKER" ]] && result skipped design '{"agent":"gentle-shell"}'
+check 'held decision is settled for later turns' $?
 
 echo "route-check: $pass passed, $fail failed"
 [[ "$fail" == 0 ]]

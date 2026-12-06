@@ -37,7 +37,15 @@ decision="$(jq -ce '
   select((.ts | type == "number") and (.rule | type == "string") and
     (.agent == null or (.agent | type == "string")) and
     (.role == null or (.role | type == "string")) and (.agent != null or .role != null))
-  | {ts, rule, agent, role} | with_entries(select(.value != null))' <<<"$decision")"
+  | {ts, rule, agent, role, held_at} | with_entries(select(.value != null))' <<<"$decision")"
+
+# A decision is settled once an outcome names it; later turns that logged no decision of their
+# own (slash commands, notifications) must not reuse it.
+if [[ "$active" == false && -s "$STATE_DIR/compliance.jsonl" ]] &&
+  jq -es --arg s "$session" --argjson d "$decision" \
+    'any(.[]; .session == $s and .decision_ts == $d.ts)' "$STATE_DIR/compliance.jsonl" >/dev/null 2>&1; then
+  exit 0
+fi
 
 outcome="$(jq -ers --argjson d "$decision" --argjson active "$active" '
   # Claude timestamps are UTC; retain fractional seconds for the hold boundary.
@@ -58,7 +66,7 @@ outcome="$(jq -ers --argjson d "$decision" --argjson active "$active" '
   | ($entries[$prompt.i].timestamp | epoch) as $start
   | $entries[($prompt.i + 1):] as $turn
   | if $active then
-      any($turn[] | select(router_call); (.timestamp | epoch) >= $d.ts)
+      any($turn[] | select(router_call); (.timestamp | epoch) >= ($d.held_at // $d.ts))
     else
       select($d.ts >= $start - 120) | any($turn[]; router_call)
     end
@@ -68,13 +76,13 @@ if [[ "$outcome" == skipped && "$enforce" == block && "$active" == false ]]; the
   response="$(jq -c '
     (if .role then "ask-agent -r \(.role)" else "ask-agent -a \(.agent)" end) as $call
     | {decision:"block", reason:"ROUTE CHECK (multi-agent-router): this turn was directed to run `\($call)` (rule \(.rule)) and did not. Run it now, or state in one line why you skipped it."}' <<<"$decision")"
-  hold="$(jq -c '.ts = now' <<<"$decision")"
+  hold="$(jq -c '.held_at = now' <<<"$decision")"
   mkdir -p -- "$STATE_DIR/held"
   printf '%s\n' "$hold" >"$marker"
   printf '%s\n' "$response"
 else
   record="$(jq -c --arg session "$session" --arg outcome "$outcome" \
-    '. + {ts: (now | floor), session:$session, outcome:$outcome}' <<<"$decision")"
+    'del(.held_at) | {decision_ts: .ts} + . + {ts: (now | floor), session:$session, outcome:$outcome}' <<<"$decision")"
   printf '%s\n' "$record" >>"$STATE_DIR/compliance.jsonl"
   if [[ "$active" == true ]]; then
     rm -f -- "$marker"

@@ -1,5 +1,5 @@
 import type { Config } from "./config.ts";
-import { available, localReason, runAgent } from "./run.ts";
+import { available, latchBox, localReason, runAgent } from "./run.ts";
 
 export type RoleEntry = { agent: string; model: string; effort: string };
 
@@ -29,6 +29,7 @@ export function resolveRole(config: Config, name: string): RoleEntry[] {
 export async function runRole(config: Config, name: string, entries: RoleEntry[], prompt: string): Promise<boolean> {
   const log = (message: string) => process.stderr.write(`[ask-agent] role ${name}: ${message}\n`);
   for (const [index, entry] of entries.entries()) {
+    latchBox(entry.agent, config);
     const reason0 = available(entry.agent, config);
     let reason = reason0?.startsWith("command not found") ? "not installed" : reason0;
     if (!reason) {

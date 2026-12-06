@@ -177,3 +177,27 @@ test("a valid role with effort and model passes validation and runs", () => {
   assert.equal(result.status, 0);
   assert.equal(result.stdout, "hello\n");
 });
+
+for (const [extra, key, message] of [
+  [{ box: [] }, "box", "must be an object"],
+  [{ box: { read: "~/sample" } }, "box.read", "must be an array of strings"],
+  [{ box: { read: [9] } }, "box.read[0]", "must be a string"],
+  [{ box: { network: ["example.com"] } }, "box.network[0]", "must be host:port (port 1-65535)"],
+  [{ box: { network: ["h:70000"] } }, "box.network[0]", "must be host:port (port 1-65535)"],
+  [{ box: { write: ["relative"] } }, "box.write[0]", "must be absolute or start with ~/"],
+  [{ box: { auth_files: ["/sample"] } }, "box.auth_files[0]", "must name a file under ~/"],
+  [{ backend: "bogus" }, "backend", "must be one of hc, herdr, live, box, subprocess"],
+] as const) {
+  test(`box config rejects ${key}: ${JSON.stringify(extra)}`, () => {
+    const { env } = scratchConfig(base({ agents: { one: agent(extra) } }));
+    assert.deepEqual(runCli(["config"], env), { status: 2, stdout: "", stderr: `[ask-agent] config: agents.one.${key}: ${message}\n` });
+    assert.equal(existsSync(join(env.XDG_CACHE_HOME!, "multi-agent-router/runs.jsonl")), false);
+  });
+}
+
+test("box is valid globally and per agent", () => {
+  const config = base({ backend: "box", agents: { one: agent({ backend: "box", box: {} }) } });
+  const { env } = scratchConfig(config);
+  assert.deepEqual(runCli(["config"], env), { status: 0, stdout: `${JSON.stringify(config, null, 2)}\n`, stderr: "" });
+  assert.equal(existsSync(join(env.XDG_CACHE_HOME!, "multi-agent-router/runs.jsonl")), false);
+});

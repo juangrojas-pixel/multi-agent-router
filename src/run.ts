@@ -5,6 +5,7 @@ import type { Config } from "./config.ts";
 import { hcRun, type ProcessResult } from "./hc.ts";
 import { herdrRun } from "./herdr.ts";
 import { liveRun } from "./live.ts";
+import { boxRun } from "./box.ts";
 import { changedFiles, cooldown, gitSnapshot, readCache, record, setCooldown } from "./state.ts";
 
 // A refusal of one model (not the agent's quota): that run fails, the agent stays available.
@@ -29,7 +30,7 @@ export function commandExists(command: string): boolean {
 export function localReason(id: string, config: Config): string | null {
   const agent = config.agents[id];
   if (!agent?.enabled) return "disabled";
-  if (!commandExists(agent.command)) return `command not found: ${agent.command}`;
+  if (!usesBox(id, config) && !commandExists(agent.command)) return `command not found: ${agent.command}`;
   const until = cooldown(id);
   if (until > Date.now() / 1000) {
     const time = new Date(until * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -42,7 +43,8 @@ export function available(id: string, config: Config): string | null {
   const reason = localReason(id, config);
   if (reason) return reason;
   const agent = config.agents[id];
-  if (id === "agy" && agent.quota) return agyQuotaReason(agent.command, agent.quota);
+  // The quota probe normally runs the CLI directly; never do so for a Box attempt.
+  if (id === "agy" && agent.quota && !usesBox(id, config)) return agyQuotaReason(agent.command, agent.quota);
   return null;
 }
 
@@ -127,7 +129,12 @@ function backendFor(id: string, config: Config): string {
   return backendFlag || (config.agents[id]?.backend ?? config.backend ?? (process.env.HC_TERMINAL_SOCKET ? "hc" : "subprocess"));
 }
 
-function runProcess(command: string, args: string[], timeoutSeconds: number): Promise<ProcessResult> {
+export function usesBox(id: string, config: Config): boolean { return backendFor(id, config) === "box"; }
+// Serial and role chains call this for every candidate, skipped or not: once a Box agent is in
+// the chain, every later candidate runs inside Box too, never as a plain process.
+export function latchBox(id: string, config: Config): void { if (usesBox(id, config)) setBackendFlag("box"); }
+
+function runProcess(command: string, args: string[], timeoutSeconds: number): Promise<ProcessResult & { spawnError?: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       detached: true,
@@ -137,6 +144,7 @@ function runProcess(command: string, args: string[], timeoutSeconds: number): Pr
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let spawnError: string | undefined;
     let killTimer: NodeJS.Timeout | undefined;
 
     child.stdout.setEncoding("utf8");
@@ -154,12 +162,15 @@ function runProcess(command: string, args: string[], timeoutSeconds: number): Pr
       }
     }, timeoutSeconds * 1_000);
 
-    child.on("error", (error) => { stderr += `${error.message}\n`; });
+    child.on("error", (error) => {
+      spawnError = error.message;
+      stderr += `${error.message}\n`;
+    });
     child.on("close", (code, signal) => {
       clearTimeout(timeout);
       if (killTimer) clearTimeout(killTimer);
       const status = timedOut ? 142 : code ?? (signal ? 128 : 1);
-      resolve({ stdout, stderr, status, timedOut });
+      resolve({ stdout, stderr, status, timedOut, spawnError });
     });
   });
 }
@@ -204,7 +215,7 @@ async function execute(
   const herdr = (config as Config & { herdr_command?: string }).herdr_command || "herdr";
   const hcFallback = () => hcRun(hc, id, agent.command, args, timeoutSeconds, subprocess, runContext.task || model, terminalBanner(id, model, prompt));
   let usedLive = false;
-  let result: ProcessResult;
+  let result: ProcessResult & { unavailable?: string };
   if (backend === "live") {
     if (agent.live) {
       const liveResult = await liveRun({
@@ -234,6 +245,8 @@ async function execute(
     result = await hcFallback();
   } else if (backend === "herdr") {
     result = await herdrRun({ herdr, agentId: id, model, task: runContext.task, command: agent.command, args, timeoutSeconds }, subprocess);
+  } else if (backend === "box") {
+    result = await boxRun(id, config, args, timeoutSeconds, runProcess);
   } else {
     result = await subprocess();
   }
@@ -244,9 +257,12 @@ async function execute(
   const outputKind = usedLive ? "text" : built.output;
   const answer = parseOutput(outputKind, result.stdout);
   const meta = parseMeta(outputKind, result.stdout);
-  const explicitQuota = explicitQuotaPattern.test(output);
-  const modelRefused = !explicitQuota && modelRefusalPattern.test(output);
-  const quota = explicitQuota || (!modelRefused && status429Pattern.test(output));
+  const quotaOutput = backend === "box"
+    ? `${result.stdout}\n${result.stderr.split("\n").filter((line) => !/^\s*(?:\[box\]\s*)?note:/i.test(line)).join("\n")}`
+    : output;
+  const explicitQuota = !result.unavailable && explicitQuotaPattern.test(quotaOutput);
+  const modelRefused = !explicitQuota && modelRefusalPattern.test(quotaOutput);
+  const quota = !result.unavailable && (explicitQuota || (!modelRefused && status429Pattern.test(quotaOutput)));
 
   record(
     id,
@@ -272,6 +288,11 @@ async function execute(
   const until = quota ? Math.floor(Date.now() / 1000) + (config.cooldown_seconds ?? 3600) : undefined;
 
   if (result.status === 0 && answer.trim()) return { result: { ok: true, quota: false, reason: "", stderr: "" }, answer };
+  // For serial fallback, never downgrade a Box attempt, even when it was selected by config.
+  if (backend === "box") setBackendFlag("box");
+  if (result.unavailable) {
+    return { result: { ok: false, quota: false, reason: `box unavailable: ${result.unavailable}`, stderr: result.stderr.trimEnd() }, answer };
+  }
   if (result.timedOut) {
     return { result: { ok: false, quota: false, reason: "timeout", stderr: `${id} timed out after ${timeoutSeconds}s` }, answer };
   }

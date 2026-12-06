@@ -217,6 +217,15 @@
       "enabled": true,
       "description": "Antigravity CLI on its own quota (Gemini 4 Hydrogen by default, Neon for think/verify roles); executes easy, well-specified tasks",
       "command": "agy",
+      "box": {
+        "network": [
+          "cloudcode-pa.googleapis.com:443",
+          "oauth2.googleapis.com:443",
+          "daily-cloudcode-pa.googleapis.com:443",
+          "www.googleapis.com:443"
+        ],
+        "auth_files": ["~/.gemini/antigravity-cli/antigravity-oauth-token"]
+      },
       "version_cmd": [
         "agy",
         "--version"
@@ -269,6 +278,9 @@
       "enabled": true,
       "description": "OpenCode with a free model (build agent); executes easy, well-specified tasks",
       "command": "opencode",
+      "box": {
+        "network": ["opencode.ai:443", "models.opencode.ai:443"]
+      },
       "version_cmd": [
         "opencode",
         "--version"

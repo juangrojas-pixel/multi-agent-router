@@ -10,7 +10,7 @@ Add `box` as a fourth backend. Per run the router writes a fresh `box.toml` + `p
 
 **Language/Version**: TypeScript run by Node 24 (`bin/ask-agent-ts` → `src/cli.ts`)
 **Dependencies**: none new; Box v0.4.0 at `/opt/strands-box/box`
-**Storage**: `${XDG_STATE?}`: run dirs in `${XDG_CACHE_HOME:-~/.cache}/multi-agent-router/box/runs/<id>-<pid>-<ts>/` (removed after the run; box telemetry `private/telemetry/records.jsonl` moved to `box/telemetry/<id>-<ts>.jsonl`); persistent sandbox homes in `${XDG_DATA_HOME:-~/.local/share}/multi-agent-router/box-home/<agent>/`
+**Storage**: `${XDG_STATE?}`: run dirs in `$TMPDIR/mar-box-XXXXXX` (0700; short because Box creates a Unix socket under it, removed after the run; box telemetry `private/telemetry/records.jsonl` moved to `box/telemetry/<id>-<ts>.jsonl`); persistent sandbox homes in `${XDG_DATA_HOME:-~/.local/share}/multi-agent-router/box-home/<agent>/`
 **Testing**: `node --test tests/box-backend.test.ts` with a stub agent and a fake box command (a script that records the config path, then runs `[agent].command` from the TOML with `HOME`/cwd from it); config validation cases in `tests/config-validate.test.ts`
 **Constraints**: no silent unsandboxed run; box notes stay on stderr; existing backends untouched
 
@@ -23,7 +23,7 @@ Per agent `agents.<id>.box` (all optional lists of strings, default `[]`):
 - `auth_files`: `~/`-relative files → symlinked at the same relative path inside the sandbox home and granted as `read_file` (read-only; research: agy token).
 - `env`: variable names copied from the router environment into `[agent].env`.
 
-Global: `box_command` (default `/opt/strands-box/box`), `box_deny` (default `["~/.ssh", "~/.oci", "~/.aws", "~/.gnupg", "~/clientes"]`).
+Global: `box_command` (default `/opt/strands-box/box`), `box_deny` (extra paths, always added to the fixed defaults `["~/.ssh", "~/.oci", "~/.aws", "~/.gnupg", "~/clientes"]`).
 
 Generated `[agent]`: `command` = resolved executable (PATH lookup + realpath of `agents.<id>.command`) followed by the router's built args; `workspace` = cwd; `env` = `{HOME: <sandbox home>, PATH: "/usr/bin:/bin"}` + `env` names. Filesystem: workspace and sandbox home read+write, plus declared lists.
 

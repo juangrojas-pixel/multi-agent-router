@@ -191,7 +191,7 @@ It needs the orchestrator itself inside a Herdr pane (`HERDR_ENV=1`): from anoth
 
 `--backend hc` runs each agent inside a live [hc](https://herdr.dev) terminal instead of a plain subprocess. When no backend is set, a router that itself runs inside an hc terminal (the Herdr app, `HC_TERMINAL_SOCKET` set) uses hc automatically, so every delegated agent shows in the app's Agents list under the orchestrator that sent it; elsewhere the default stays a subprocess. Terminals are named `<agent>-<task or model>-<pid>` (for example `agy-p7-41233`). While it works, `hc attach <name>` (printed on stderr) shows the agent live; `ctrl+\` detaches. The answer, stderr, exit code, quota detection and per-agent timeout behave exactly like the subprocess backend, and the terminal is removed when the run ends.
 
-- Selection: `--backend hc|herdr|live|subprocess` flag, then `agents.<name>.backend`, then the global `backend` in `agents.json`, then `hc` inside an hc terminal or `subprocess` elsewhere. It applies to `-a`, `-t`, `-r` and `parallel` runs alike.
+- Selection: `--backend hc|herdr|live|box|subprocess` flag, then `agents.<name>.backend`, then the global `backend` in `agents.json`, then `hc` inside an hc terminal or `subprocess` elsewhere. It applies to `-a`, `-t`, `-r` and `parallel` runs alike.
 - `hc_command` in `agents.json` sets the hc binary (default `hc`).
 - When hc cannot start the terminal, the run falls back to the subprocess backend and logs `falling back to subprocess`.
 - Terminals start with `--no-notify` and keep the caller's terminal as parent: they hang under the orchestrator in the Herdr app, and hc never types notes into the caller's terminal.
@@ -206,6 +206,24 @@ It needs the orchestrator itself inside a Herdr pane (`HERDR_ENV=1`): from anoth
 - On first `idle`, the router sends the task via `hc send` with an instruction to write the final answer to a temporary answer file and reply `DONE`. When the agent reaches `done` (or `idle` after the send), the router reads that answer file (falling back to the last `status.msg` with a stderr note if missing), records the requested model (`model_source: requested`), and leaves the terminal open (`<agent> answered; its terminal <name> stays open in the Herdr app`).
 - On `error` status the run records exit `1` with its message; on timeout the router interrupts (or kills) the terminal and records exit `142`. Live terminals are never removed with `hc rm`.
 - Agents without a `live` config (such as `opencode`, whose TUI has no model flag) fall back to the `hc` backend with `<agent> has no live config, using hc`. When hc itself cannot start a terminal, the run falls back to `subprocess`.
+
+### box backend (sandboxed runs)
+
+On Linux, install [Strands Box and its AppArmor profile](SETUP.md#optional-install-strands-box) before opting in. Run `ask-agent --backend box -a opencode -C /path/to/workspace "question"`, or set `backend: "box"` for an agent or globally. The CLI flag wins over the agent setting, which wins over the global setting. No default backend is changed.
+
+Set `box_command` globally to override `/opt/strands-box/box`. In `agents.<id>.box`, all five lists are optional:
+
+| Key | Grant |
+| --- | --- |
+| `network` | `host:port` destinations; everything else is denied. |
+| `read` | Read-only paths (absolute or `~/`-relative). |
+| `write` | Read/write paths (absolute or `~/`-relative). |
+| `auth_files` | `~/`-relative CLI auth files, linked at the same location in the sandbox home with exact read-only grants. Files are not copied. |
+| `env` | Names forwarded from the router environment. `HOME` and `PATH` are set by the router; Box manages its own proxy and CA settings. |
+
+Box gives each run a read/write workspace (`-C`), private `/tmp`, and read/write access to its persistent agent home under `${XDG_DATA_HOME:-~/.local/share}/multi-agent-router/box-home/`. Use a narrow workspace, not your home directory. The deny list always includes `~/.ssh`, `~/.oci`, `~/.aws`, `~/.gnupg`, and `~/clientes`; the global `box_deny` list adds more paths and never removes these. A workspace or grant overlapping a denied path is refused. Once a Box agent appears in a fallback chain (`-a`/`-t` fallbacks or a role), every later candidate also runs inside Box, even when the Box agent was skipped (cooldown, disabled). Keep Box's cache outside the workspace and explicit grants. Generated files and private run state live in a short private temp dir (`$TMPDIR/mar-box-XXXXXX`, mode 0700, because Box puts a Unix socket there) and are cleaned up; Box telemetry, if emitted, stays under `${XDG_CACHE_HOME:-~/.cache}/multi-agent-router/box/telemetry/`.
+
+Box never falls back to an unsandboxed process. An unavailable Box attempt is recorded and configured serial agent fallbacks also have to run inside Box. Box runs skip the direct `agy /usage` probe; quota errors from agent output still apply. `agy` and `opencode` ship with opt-in grants based on the [Box experiment](specs/004-box-backend/research-box.md). `agy` needs its existing CLI token file; OpenCode reached its provider in the experiment but the free provider returned HTTP 429.
 
 ## Install (local)
 

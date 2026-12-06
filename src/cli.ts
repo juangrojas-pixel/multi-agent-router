@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
-import { configPath, loadConfig, loadPolicy, mergeConfig, validateConfig, type Config } from "./config.ts";
+import { backends, configPath, loadConfig, loadPolicy, mergeConfig, validateConfig, type Config } from "./config.ts";
 import { guidance } from "./guidance.ts";
 import { listRoles, resolveRole, runRole, type RoleEntry } from "./roles.ts";
-import { agyUsage, attempt, available, commandExists, modelProblem, runParallel, setBackendFlag, setRunContext } from "./run.ts";
+import { agyUsage, attempt, available, commandExists, modelProblem, runParallel, setBackendFlag, setRunContext, usesBox, latchBox } from "./run.ts";
 import { clearCooldown, jqText, runsFile, runsTable } from "./state.ts";
 import { buildCatalog, catalogCommand } from "./catalog.ts";
 import { preflightCommand } from "./preflight.ts";
@@ -73,7 +73,7 @@ function status(): number {
     process.stdout.write(`${id.padEnd(13)} ${label.padEnd(24)} ${reason ? `skip: ${reason}` : "ready"}\n`);
   }
   const agy = config.agents.agy;
-  if (agy?.enabled !== true || !commandExists(agy.command)) return 0;
+  if (agy?.enabled !== true || usesBox("agy", config) || !commandExists(agy.command)) return 0;
   process.stdout.write("\nagy quota:\n");
   const usage = agyUsage(agy.command);
   if (usage.status !== 0) return usage.status;
@@ -155,7 +155,8 @@ for (let index = 0; index < args.length; index += 1) {
   else if (argument === "--reason") reason = optionValue(index++);
   else if (argument === "--backend") {
     const backend = args[++index] ?? "";
-    if (backend !== "hc" && backend !== "herdr" && backend !== "live" && backend !== "subprocess") fail(`error: unknown backend: ${backend} (use hc, herdr, live or subprocess)`);
+    // Keep the legacy diagnostic stable; --help lists all backends.
+    if (!backends.includes(backend)) fail(`error: unknown backend: ${backend} (use hc, herdr, live or subprocess)`);
     setBackendFlag(backend);
   } else if (argument === "-h" || argument === "--help") {
     process.stdout.write([
@@ -182,7 +183,7 @@ for (let index = 0; index < args.length; index += 1) {
       "  cannot be combined with -a, -t or -m.",
       "Agent keys: args, model_args, effort_args, output, models, effort_levels (see README).",
       "The config is checked before any command; a mistake exits 2 naming its key.",
-      "--backend hc|herdr|live|subprocess: run agents in live hc terminals, in Herdr panes, as interactive TUIs (live) or as plain subprocesses.",
+      "--backend hc|herdr|live|box|subprocess: run agents in live hc terminals, in Herdr panes, as interactive TUIs (live), inside Strands Box, or as plain subprocesses.",
       "",
     ].join("\n"));
     await exit(0);
@@ -228,7 +229,7 @@ if (agents) {
   for (const id of named) {
     let problem = modelProblem(id, config, model);
     // A model released after the last catalog refresh: list that agent again once before refusing.
-    if (problem === "not in catalog" && config.agents[id].list_models) {
+    if (problem === "not in catalog" && !usesBox(id, config) && config.agents[id].list_models) {
       await buildCatalog(config, { refresh: true, agent: id, keepCached: true });
       problem = modelProblem(id, config, model);
       if (!problem) log(`catalog refreshed for ${id}: ${model} is usable`);
@@ -262,6 +263,7 @@ if (parallel) {
 }
 const namedAgents = agents ? agents.split(",") : [];
 for (const id of candidates) {
+  latchBox(id, config);
   // A fallback the requested model cannot run on is skipped; named agents were checked above.
   const modelReason = agents && !namedAgents.includes(id) ? modelProblem(id, config, model) : null;
   if (modelReason) {

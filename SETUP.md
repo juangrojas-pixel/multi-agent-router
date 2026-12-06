@@ -88,6 +88,42 @@ An agent you do not install is reported as `skip:` and never chosen. You can als
 
 Check: `ask-agent preflight` shows versions, quotas and usable models for every enabled agent.
 
+### Optional: install Strands Box
+
+For `--backend box` on Linux with AppArmor, download the **v0.4.0** Box release for your architecture from the official [Strands Box releases](https://github.com/strands-agents/box/releases). Verify the archive against the SHA256 digest published for that exact release asset **before** extracting it. In the command below, set `BOX_ARCHIVE` to the downloaded archive and `BOX_SHA256` to that published digest; stop if the check fails.
+
+```bash
+printf '%s  %s\n' "${BOX_SHA256:?set the published digest}" "${BOX_ARCHIVE:?set the archive path}" | sha256sum -c -
+```
+
+Extract the verified archive into a staging directory. Install its contents under `/opt/strands-box`, preserving the release layout and executable permissions. Verify that `/opt/strands-box/box --version` reports the expected version and that `/opt/strands-box/strands-box-contain-trampoline` exists. Keep the installation root-owned and non-writable by agents.
+
+On hosts where AppArmor restricts unprivileged user namespaces, save this profile as `/etc/apparmor.d/strands-box-trampoline`. It grants `userns` to the Box trampoline without disabling AppArmor system-wide:
+
+```apparmor
+abi <abi/4.0>,
+include <tunables/global>
+
+profile strands-box-trampoline /opt/strands-box/strands-box-contain-trampoline flags=(unconfined) {
+  userns,
+  include if exists <local/strands-box-trampoline>
+}
+```
+
+```bash
+sudo apparmor_parser -r /etc/apparmor.d/strands-box-trampoline
+```
+
+To revert, stop Box runs and remove `backend: "box"` from your configuration first. Unload and remove the dedicated profile and remove the installation (only if you created both for Box):
+
+```bash
+sudo apparmor_parser -R /etc/apparmor.d/strands-box-trampoline
+sudo rm -- /etc/apparmor.d/strands-box-trampoline
+sudo rm -r -- /opt/strands-box
+```
+
+The uninstall does not remove sandbox homes or telemetry. See [Box backend settings](README.md#box-backend-sandboxed-runs) for their locations.
+
 ## 7. Private policy file (optional, per site)
 
 Site-specific rules stay out of the repository: client names, client guards, confirmation protocols and extra routing rules. They live in `~/.config/multi-agent-router/policy.json` (or the path in `ASK_AGENT_POLICY`). That file is merged over `agents.json`.

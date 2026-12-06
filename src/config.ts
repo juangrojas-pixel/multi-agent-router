@@ -1,8 +1,13 @@
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 export type LiveDialog = { match: string; keys: string[] };
 export type LiveConfig = { args: string[]; model_args?: string[]; dialogs?: LiveDialog[] };
+const boxLists = ["network", "read", "write", "auth_files", "env"] as const;
+export type BoxConfig = Partial<Record<typeof boxLists[number], string[]>>;
+export const backends = ["hc", "herdr", "live", "box", "subprocess"];
+export const boxDestination = /^([a-zA-Z0-9.-]+):(\d{1,5})$/;
+
 export type Agent = {
   enabled?: boolean; command: string; model?: string | null; timeout_seconds?: number;
   extra_args?: string[]; prompt_preamble?: string; fallback?: string[]; quota?: { group: string; min_remaining: number };
@@ -11,6 +16,7 @@ export type Agent = {
   output?: "text" | "agy-json" | "opencode-events" | "claude-json";
   backend?: string;
   live?: LiveConfig;
+  box?: BoxConfig;
   // Agentic dispatcher (specs/002-agentic-dispatcher/data-model.md).
   list_models?: { cmd: string[]; parse: string; timeout_seconds?: number };
   version_cmd?: string[]; latest_cmd?: string[] | null; update_cmd?: string;
@@ -29,6 +35,7 @@ export type Config = {
   cooldown_seconds?: number; default_tier?: string; tiers?: Record<string, string[]>; agents: Record<string, Agent>;
   roles?: Record<string, Role>; orchestrator?: { agent: string }; routing?: { notes?: string; general?: string; on_none?: string; enforce?: string; rules?: Array<{ role?: string }> };
   prompt_preamble?: string; backend?: string;
+  box_command?: string; box_deny?: string[];
   capability_tiers?: string[]; kinds?: string[]; sizes?: Record<string, number>; cost_ceiling?: number;
   dispatch?: { concurrency?: number }; models?: Record<string, { tier?: Record<string, string> }>;
   model_aliases?: Record<string, string>;
@@ -45,8 +52,20 @@ function badCommand(cmd: unknown): boolean {
 
 // Checks the rules of data-model.md and returns the first mistake as "KEY: MESSAGE", or null.
 export function validateConfig(config: Config): string | null {
+  const backendError = `must be one of ${backends.join(", ")}`;
+  if (config.backend !== undefined && !backends.includes(config.backend)) return `backend: ${backendError}`;
+  if (config.box_command !== undefined && (typeof config.box_command !== "string" || !config.box_command.trim() || config.box_command.includes("\0"))) {
+    return "box_command: must be a non-empty command";
+  }
+  const denyError = validateBoxList("box_deny", config.box_deny, pathError);
+  if (denyError) return denyError;
   const agents = config.agents ?? {};
   for (const [id, agent] of Object.entries(agents)) {
+    if (agent.backend !== undefined && !backends.includes(agent.backend)) return `agents.${id}.backend: ${backendError}`;
+    if (agent.box !== undefined) {
+      const boxError = validateBox(id, agent.box);
+      if (boxError) return boxError;
+    }
     if (agent.output !== undefined && !outputs.includes(agent.output)) {
       return `agents.${id}.output: unknown output: ${agent.output} (use text, agy-json, opencode-events or claude-json)`;
     }
@@ -85,6 +104,41 @@ export function validateConfig(config: Config): string | null {
   if (enforce !== undefined && !["off", "log", "block"].includes(enforce)) return "routing.enforce: must be one of off, log, block";
   for (const [index, rule] of (config.routing?.rules ?? []).entries()) {
     if (rule.role !== undefined && !config.roles?.[rule.role]) return `routing.rules[${index}].role: unknown role: ${rule.role}`;
+  }
+  return null;
+}
+
+function validateBoxList(key: string, list: unknown, check: (item: string) => string | null): string | null {
+  if (list === undefined) return null;
+  if (!Array.isArray(list)) return `${key}: must be an array of strings`;
+  for (const [i, item] of list.entries()) {
+    const error = typeof item === "string" ? check(item) : "must be a string";
+    if (error) return `${key}[${i}]: ${error}`;
+  }
+  return null;
+}
+
+function pathError(item: string): string | null {
+  return !item.includes("\0") && (isAbsolute(item) || item.startsWith("~/")) ? null : "must be absolute or start with ~/";
+}
+
+function validateBox(id: string, box: unknown): string | null {
+  const base = `agents.${id}.box`;
+  if (!isObject(box)) return `${base}: must be an object`;
+  for (const field of boxLists) {
+    const error = validateBoxList(`${base}.${field}`, box[field], (item) => {
+      if (field === "network") {
+        const port = Number(boxDestination.exec(item)?.[2]);
+        return port >= 1 && port <= 65535 ? null : "must be host:port (port 1-65535)";
+      }
+      if (field === "env") return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(item) ? null : "must be an environment variable name";
+      if (field === "auth_files") {
+        return item.startsWith("~/") && !item.includes("\0") && item.slice(2).split("/").every((part) => part && part !== "." && part !== "..")
+          ? null : "must name a file under ~/";
+      }
+      return pathError(item);
+    });
+    if (error) return error;
   }
   return null;
 }

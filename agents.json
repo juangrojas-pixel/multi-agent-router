@@ -337,33 +337,6 @@
       "enabled": true,
       "description": "Full gentle-ai stack on pi; executes tasks that need real thinking; explicit use only (-a gentle-shell), never in tiers",
       "command": "gentle-shell",
-      "box": {
-        "network": [
-          "chatgpt.com:443",
-          "auth.openai.com:443"
-        ],
-        "read": [
-          "~/.gentle-shell"
-        ],
-        "write": [
-          "~/.gentle-shell/agent"
-        ],
-        "home_links": [
-          "~/.gentle-shell/agent"
-        ],
-        "exec": [
-          "/usr/bin/dash",
-          "/usr/bin/bash",
-          "/usr/bin/env",
-          "/usr/bin/git",
-          "/usr/bin/node",
-          "~/.gentle-shell/runtime"
-        ],
-        "env": [
-          "GENTLE_SHELL_NO_AUTO_SETUP",
-          "SHELL"
-        ]
-      },
       "version_cmd": [
         "gentle-shell",
         "--version"

@@ -27,7 +27,7 @@ export type BenchmarkSource = {
 };
 export type Config = {
   cooldown_seconds?: number; default_tier?: string; tiers?: Record<string, string[]>; agents: Record<string, Agent>;
-  roles?: Record<string, Role>; orchestrator?: { agent: string }; routing?: { notes?: string; general?: string; rules?: Array<{ role?: string }> };
+  roles?: Record<string, Role>; orchestrator?: { agent: string }; routing?: { notes?: string; general?: string; on_none?: string; enforce?: string; rules?: Array<{ role?: string }> };
   prompt_preamble?: string; backend?: string;
   capability_tiers?: string[]; kinds?: string[]; sizes?: Record<string, number>; cost_ceiling?: number;
   dispatch?: { concurrency?: number }; models?: Record<string, { tier?: Record<string, string> }>;
@@ -79,6 +79,10 @@ export function validateConfig(config: Config): string | null {
     }
   }
   if (config.orchestrator && !agents[config.orchestrator.agent]) return `orchestrator.agent: unknown agent: ${config.orchestrator.agent}`;
+  const onNone = config.routing?.on_none;
+  if (onNone !== undefined && !["silent", "guidance"].includes(onNone)) return "routing.on_none: must be one of silent, guidance";
+  const enforce = config.routing?.enforce;
+  if (enforce !== undefined && !["off", "log", "block"].includes(enforce)) return "routing.enforce: must be one of off, log, block";
   for (const [index, rule] of (config.routing?.rules ?? []).entries()) {
     if (rule.role !== undefined && !config.roles?.[rule.role]) return `routing.rules[${index}].role: unknown role: ${rule.role}`;
   }

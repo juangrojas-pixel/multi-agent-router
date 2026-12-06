@@ -16,12 +16,21 @@ LOG="$STATE_DIR/route.jsonl"
 
 if [[ "${1:-}" == "--stats" ]]; then
   [[ -s "$LOG" ]] || { echo "no decisions logged yet ($LOG)"; exit 0; }
-  jq -rs 'group_by(.rule) | map("\(length)\t\(.[0].rule)\t\(.[0].agent // (.[0].role | if . then "role:\(.)" else null end) // "inline")")
-    | sort_by(-(split("\t")[0] | tonumber)) | .[]' "$LOG"
+  # Outcomes recorded by bin/route-check (followed/skipped per directed turn), per rule.
+  COMPLIANCE="$STATE_DIR/compliance.jsonl"
+  outcomes='{}'
+  [[ -s "$COMPLIANCE" ]] &&
+    outcomes="$(jq -cs 'group_by(.rule) | map({key: .[0].rule, value: {followed: map(select(.outcome == "followed")) | length,
+      skipped: map(select(.outcome == "skipped")) | length}}) | from_entries' "$COMPLIANCE" 2>/dev/null)" || outcomes='{}'
+  jq -rs --argjson o "$outcomes" 'group_by(.rule) | map([length, "\(length)\t\(.[0].rule)\t\(.[0].agent // (.[0].role | if . then "role:\(.)" else null end) // "inline")"
+      + ($o[.[0].rule] | if . then "\tfollowed \(.followed) skipped \(.skipped)" else "" end)])
+    | sort_by(-.[0]) | .[][1]' "$LOG"
   exit 0
 fi
 
-prompt="$(jq -r '.prompt // ""')"
+input="$(cat)"
+prompt="$(jq -r '.prompt // ""' <<<"$input")"
+session="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)"
 # Slash commands carry their own instructions; leave them alone.
 [[ "$prompt" == /* ]] && exit 0
 # Background-task events arrive as prompts too; they are not user requests.
@@ -48,7 +57,7 @@ decision="$(jq -c --arg p "$prompt" '
 
 # Unmatched prompts get the router's guidance (generated from the roles), called by path next
 # to this script; when it fails or prints nothing, the general policy is the fall back.
-if [[ "$(jq -r '.rule' <<<"$decision")" == none ]]; then
+if [[ "$(jq -r '.rule' <<<"$decision")" == none && "$(jq -r '.routing.on_none // "silent"' <<<"$cfg")" == guidance ]]; then
   guidance="$(ASK_AGENT_CONFIG="$CONFIG" "$ROOT/bin/ask-agent-ts" guidance 2>/dev/null)" || guidance=""
   [[ -n "${guidance//[[:space:]]/}" ]] || guidance="$(jq -r '.routing.general // empty' <<<"$cfg")"
   decision="$(jq -c --arg t "$guidance" '.text = $t' <<<"$decision")"
@@ -80,8 +89,9 @@ if ((until > now)); then
 fi
 
 mkdir -p "$STATE_DIR" 2>/dev/null &&
-  jq -c --argjson ts "$now" --argjson len "${#prompt}" \
-    '{ts: $ts, rule, agent} + (if .role then {role} else {} end) + {cooldown: (.cooldown // false), prompt_chars: $len}' <<<"$decision" >>"$LOG" 2>/dev/null || true
+  jq -c --argjson ts "$now" --argjson len "${#prompt}" --arg session "$session" \
+    '{ts: $ts, rule, agent} + (if .role then {role} else {} end) + {cooldown: (.cooldown // false), prompt_chars: $len}
+      + (if $session != "" then {session: $session} else {} end)' <<<"$decision" >>"$LOG" 2>/dev/null || true
 
 text="$(jq -r '.text // empty' <<<"$decision")"
 [[ -n "$text" ]] || exit 0

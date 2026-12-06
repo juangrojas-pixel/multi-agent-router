@@ -37,6 +37,11 @@ const cases: Array<[string, object, string]> = [
     "config: orchestrator.agent: unknown agent: ghost"],
   ["unknown routing rule role", { roles: { coder: { description: "d", agents: ["one"] } }, routing: { rules: [{ id: "a" }, { id: "b", role: "ghost" }] } },
     "config: routing.rules[1].role: unknown role: ghost"],
+  // Router adoption keys (specs/003-router-adoption/data-model.md).
+  ["unknown routing.on_none value", { routing: { on_none: "loud" } },
+    "config: routing.on_none: must be one of silent, guidance"],
+  ["unknown routing.enforce value", { routing: { enforce: "always" } },
+    "config: routing.enforce: must be one of off, log, block"],
   // Agentic dispatcher keys (specs/002-agentic-dispatcher/data-model.md).
   ["empty capability tiers", { capability_tiers: [] },
     "config: capability_tiers: must be a non-empty list of unique names"],

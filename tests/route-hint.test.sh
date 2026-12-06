@@ -60,11 +60,25 @@ out="$(context "pasame el password de la bd de croydon")"
 out="$(context "sin delegar: que conviene en esta arquitectura")"
 [[ "$out" != *'ask-agent -a'* ]]; check "sin delegar stays inline" $?
 
-# Unmatched prompts get the short general policy, not a directive.
+# Unmatched prompts inject nothing by default (routing.on_none: silent); the session start
+# already carries the guidance. The decision is still logged.
 NOTES="$(jq -r '.routing.notes' "$ROOT/agents.json")"
-out="$(context "hola, como va")"
-[[ "$out" == *"$NOTES"* && "$out" != *'ROUTE NOW'* ]]; check "unmatched gets general policy" $?
+out="$(hint "hola, como va")"
+[[ -z "$out" ]]; check "unmatched is silent by default" $?
 [[ "$(last_rule)" == none ]]; check "unmatched logs none" $?
+
+# routing.on_none: guidance restores the previous behavior: the general policy, not a directive.
+GUIDECFG="$SCRATCH/guidance.json"
+jq '.routing.on_none = "guidance"' "$ROOT/agents.json" >"$GUIDECFG"
+gcontext() { jq -n --arg p "$1" '{prompt: $p}' | ASK_AGENT_CONFIG="$GUIDECFG" "$HINT" | jq -r '.hookSpecificOutput.additionalContext // ""'; }
+out="$(gcontext "hola, como va")"
+[[ "$out" == *"$NOTES"* && "$out" != *'ROUTE NOW'* ]]; check "on_none guidance gets general policy" $?
+
+# The hook's session_id is logged with each decision; without one, no session key.
+jq -n '{prompt: "hola, como va", session_id: "sess-123"}' | "$HINT" >/dev/null
+[[ "$(tail -n 1 "$LOG" | jq -r '.session')" == sess-123 ]]; check "decision logs session" $?
+hint "hola, como va" >/dev/null
+[[ "$(tail -n 1 "$LOG" | jq 'has("session")')" == false ]]; check "no session_id logs no session" $?
 
 # Site checks: the site rules, directive and policy text live in the private policy file, which
 # bin/route-hint reads through `ask-agent-ts config`. They run against the real file when it exists.
@@ -88,9 +102,9 @@ if [[ -f "$POLICY" ]]; then
   out="$(scontext "revisa la arquitectura del servidor de richmond por ssh")"
   [[ "$out" == *'ask-agent -a gentle-shell'* && "$(last_rule)" == client-work ]]; check "client server review routes to gentle-shell" $?
 
-  out="$(scontext "hola, como va")"
-  [[ "$out" == *'AUTO-ROUTING'* && "$out" != *'ROUTE NOW'* ]]; check "unmatched gets general policy (site)" $?
-  [[ "$out" == *'ask-agent -r coder -C <dir>'* && "$out" == *'AUTO-ROUTING'* ]]; check "unmatched gets role guidance and notes (site)" $?
+  out="$(jq -n '{prompt: "hola, como va"}' | ASK_AGENT_POLICY="$POLICY" "$HINT")"
+  [[ -z "$out" ]]; check "unmatched is silent by default (site)" $?
+  [[ "$(last_rule)" == none ]]; check "unmatched logs none (site)" $?
 else
   skipped=$((skipped + 10))
   echo "SKIP: 10 site checks (no private policy at $POLICY)"
@@ -131,8 +145,8 @@ out="$(context "que conviene mas para esta arquitectura")"
 [[ "$out" == *'ask-agent -a gentle-shell'* ]]; check "other agent's cooldown does not block" $?
 rm -f "$XDG_CACHE_HOME/multi-agent-router/cooldown.json"
 
-# Unmatched prompts get the generated role guidance followed by the routing notes.
-out="$(context "hola, como va")"
+# With on_none: guidance, unmatched prompts get the generated role guidance and the routing notes.
+out="$(gcontext "hola, como va")"
 [[ "$out" == *'ask-agent -r coder -C <dir>'* && "$out" == *"$NOTES"* ]]; check "unmatched gets role guidance and notes" $?
 
 # A rule naming a role routes through ask-agent -r; an agent rule keeps its directive.
@@ -159,11 +173,11 @@ rm -f "$XDG_CACHE_HOME/multi-agent-router/cooldown.json"
 
 # When the guidance command fails or prints nothing, unmatched prompts fall back to routing.general.
 BADCFG="$SCRATCH/bad.json"
-jq '.roles.coder.agents = ["ghost"] | .routing.general = "GENERAL-FALLBACK"' "$ROOT/agents.json" >"$BADCFG"
+jq '.roles.coder.agents = ["ghost"] | .routing.general = "GENERAL-FALLBACK" | .routing.on_none = "guidance"' "$ROOT/agents.json" >"$BADCFG"
 out="$(jq -n '{prompt: "hola, como va"}' | ASK_AGENT_CONFIG="$BADCFG" "$HINT" | jq -r '.hookSpecificOutput.additionalContext')"
 [[ "$out" == 'GENERAL-FALLBACK' ]]; check "failing guidance falls back to general" $?
 EMPTYCFG="$SCRATCH/empty.json"
-jq 'del(.roles) | del(.routing.notes) | .routing.general = "GENERAL-FALLBACK"' "$ROOT/agents.json" >"$EMPTYCFG"
+jq 'del(.roles) | del(.routing.notes) | .routing.general = "GENERAL-FALLBACK" | .routing.on_none = "guidance"' "$ROOT/agents.json" >"$EMPTYCFG"
 out="$(jq -n '{prompt: "hola, como va"}' | ASK_AGENT_CONFIG="$EMPTYCFG" "$HINT" | jq -r '.hookSpecificOutput.additionalContext')"
 [[ "$out" == 'GENERAL-FALLBACK' ]]; check "empty guidance falls back to general" $?
 
@@ -188,6 +202,18 @@ out="$(jq -n '{prompt: "que conviene mas para esta arquitectura"}' | ASK_AGENT_C
 
 # --stats summarizes the log per rule.
 "$HINT" --stats | rg -q 'design'; check "stats lists rules" $?
+! "$HINT" --stats | rg -q 'followed'; check "stats without outcomes shows no conversion" $?
+
+# With compliance.jsonl, --stats appends followed/skipped counts to each directed rule.
+COMP="$XDG_CACHE_HOME/multi-agent-router/compliance.jsonl"
+printf '%s\n' '{"ts":1,"session":"s","rule":"design","agent":"gentle-shell","outcome":"followed"}' \
+  '{"ts":2,"session":"s","rule":"design","agent":"gentle-shell","outcome":"skipped"}' \
+  '{"ts":3,"session":"s","rule":"design","agent":"gentle-shell","outcome":"followed"}' >"$COMP"
+line="$("$HINT" --stats | rg $'\tdesign\t')"
+[[ "$line" == *$'\tfollowed 2 skipped 1' ]]; check "stats shows conversion per rule" $?
+line="$("$HINT" --stats | rg $'\tnone\t')"
+[[ "$line" != *followed* ]]; check "rules without outcomes show no conversion" $?
+rm -f "$COMP"
 
 echo "route-hint: $pass passed, $fail failed, $skipped skipped"
 [[ "$fail" == 0 ]]

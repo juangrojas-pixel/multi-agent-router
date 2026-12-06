@@ -398,6 +398,8 @@
     }
   },
   "routing": {
+    "on_none": "silent",
+    "enforce": "block",
     "general": "Routing policy (multi-agent-router). Delegate whole, self-contained tasks to external agents through the router, writing included: `ask-agent -r <role> -C <dir> \"<task>\"`, or `ask-agent -a <agent> -C <dir> \"<task>\"` for a named agent; never by tier. Executors write files in -C DIR and return a receipt: check one thing (the file exists, or one command) and do not redo their work. Secrets, credentials, destructive or production-affecting actions and trivial lookups stay inline. On quota or error, do the task yourself and say so in one line. Mention which agent answered.",
     "notes": "Delegate whole, self-contained tasks, writing included. Executors write files in -C DIR and return a receipt: check one thing (the file exists, or one command) and do not redo their work. Secrets, credentials, destructive or production-affecting actions and trivial lookups stay inline. On quota or error, do the task yourself and say so in one line. Mention which agent answered.",
     "directive": "ROUTE NOW (multi-agent-router): this prompt matches `{rule}`. Before doing it yourself, run `{call} -C <dir> \"<self-contained task with the needed context and file paths>\"`. {verify} Secrets and destructive or production-affecting actions stay inline; if {agent} fails, do it yourself (say so in one line). Mention which agent answered.",

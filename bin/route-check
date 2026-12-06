@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Stop hook: reconcile the latest routing directive with the transcript.
+# Only a successfully persisted hold may produce stdout. Errors fail open.
+set -euo pipefail
+trap 'exit 0' EXIT
+exec 2>/dev/null
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+CONFIG="${ASK_AGENT_CONFIG:-$ROOT/agents.json}"
+STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/multi-agent-router"
+LOG="$STATE_DIR/route.jsonl"
+
+input="$(jq -ces 'select(length == 1) | .[0] | select(type == "object")')"
+session="$(jq -er '.session_id | strings | select(test("\\A[A-Za-z0-9_-]+\\z"))' <<<"$input")"
+active="$(jq -r '.stop_hook_active | if type == "boolean" then . else error("invalid stop flag") end' <<<"$input")"
+transcript="$(jq -er '.transcript_path | strings | select(length > 0)' <<<"$input")"
+marker="$STATE_DIR/held/$session.json"
+[[ -f "$transcript" && -r "$transcript" ]] || exit 0
+[[ "$active" == false || -f "$marker" ]] || exit 0
+
+cfg="$(ASK_AGENT_CONFIG="$CONFIG" "$ROOT/bin/ask-agent-ts" config)" || cfg=""
+[[ "$cfg" =~ [^[:space:]] ]] || cfg="$(<"$CONFIG")"
+enforce="$(jq -ers 'select(length == 1) | .[0] | objects | .routing | if . == null or (type == "object" and (has("enforce") | not)) then "block" else .enforce end' <<<"$cfg")"
+case "$enforce" in
+  log|block) ;;
+  *) exit 0 ;;
+esac
+
+if [[ "$active" == true ]]; then
+  decision="$(jq -ces 'select(length == 1) | .[0] | objects' "$marker")"
+else
+  [[ -f "$LOG" && -s "$LOG" ]] || exit 0
+  decision="$(jq -ces --arg s "$session" 'map(select(.session == $s)) | last | select(.cooldown == false)' "$LOG")"
+fi
+# Keep only the decision fields needed for a hold or outcome.
+decision="$(jq -ce '
+  select((.ts | type == "number") and (.rule | type == "string") and
+    (.agent == null or (.agent | type == "string")) and
+    (.role == null or (.role | type == "string")) and (.agent != null or .role != null))
+  | {ts, rule, agent, role} | with_entries(select(.value != null))' <<<"$decision")"
+
+outcome="$(jq -ers --argjson d "$decision" --argjson active "$active" '
+  # Claude timestamps are UTC; retain fractional seconds for the hold boundary.
+  def epoch:
+    capture("\\A(?<base>[0-9T:-]+)(?<fraction>\\.[0-9]+)?Z\\z")
+    | ((.base + "Z") | fromdateiso8601) + (("0" + (.fraction // "")) | tonumber);
+  def prompt_text:
+    select(.type == "user" and .isMeta != true) | .message.content
+    | if type == "array" then .[0] | select(.type == "text") | .text else . end
+    | strings;
+  def router_call:
+    select(.type == "assistant") | .message.content | arrays | .[]
+    | select(.type == "tool_use" and .name == "Bash") | .input.command | strings
+    | test("(^|[^[:alnum:]_-])ask-agent(-ts)?([^[:alnum:]_-]|$)") | select(.);
+  . as $entries
+  | (last(range(length) as $i | ($entries[$i] | prompt_text) as $text | {i:$i,text:$text})) as $prompt
+  | select(($prompt.text | contains("<task-notification>") or contains("[SYSTEM NOTIFICATION")) | not)
+  | ($entries[$prompt.i].timestamp | epoch) as $start
+  | $entries[($prompt.i + 1):] as $turn
+  | if $active then
+      any($turn[] | select(router_call); (.timestamp | epoch) >= $d.ts)
+    else
+      select($d.ts >= $start - 120) | any($turn[]; router_call)
+    end
+  | if . then "followed" else "skipped" end' "$transcript")"
+
+if [[ "$outcome" == skipped && "$enforce" == block && "$active" == false ]]; then
+  response="$(jq -c '
+    (if .role then "ask-agent -r \(.role)" else "ask-agent -a \(.agent)" end) as $call
+    | {decision:"block", reason:"ROUTE CHECK (multi-agent-router): this turn was directed to run `\($call)` (rule \(.rule)) and did not. Run it now, or state in one line why you skipped it."}' <<<"$decision")"
+  hold="$(jq -c '.ts = now' <<<"$decision")"
+  mkdir -p -- "$STATE_DIR/held"
+  printf '%s\n' "$hold" >"$marker"
+  printf '%s\n' "$response"
+else
+  record="$(jq -c --arg session "$session" --arg outcome "$outcome" \
+    '. + {ts: (now | floor), session:$session, outcome:$outcome}' <<<"$decision")"
+  printf '%s\n' "$record" >>"$STATE_DIR/compliance.jsonl"
+  if [[ "$active" == true ]]; then
+    rm -f -- "$marker"
+  fi
+fi

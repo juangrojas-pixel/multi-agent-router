@@ -481,3 +481,92 @@ test("dispatch receipts attribute the agent that actually answered after fallbac
   assert.equal(textRes.status, 0, textRes.stderr);
   assert.equal(textRes.stdout, "### a2 (backup/default)\n\nFALLBACK_ANSWER\n\n");
 });
+
+// Records each child router's argv so tests can see which --backend the child received.
+function argvRecorder(root: string): { preload: string; marker: string } {
+  const marker = join(root, "child-argv.jsonl");
+  const preload = join(root, "argv-preload.mjs");
+  writeFileSync(
+    preload,
+    `import { appendFileSync } from "node:fs";\nif (process.env.ARGV_MARKER && process.env.ASK_AGENT_BATCH_ID) appendFileSync(process.env.ARGV_MARKER, JSON.stringify(process.argv.slice(2)) + "\\n");\n`,
+  );
+  return { preload, marker };
+}
+
+function childArgvs(marker: string): string[][] {
+  return readFileSync(marker, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
+function backendOf(argv: string[]): string | null {
+  const index = argv.indexOf("--backend");
+  return index === -1 ? null : argv[index + 1];
+}
+
+function dispatchWithArgv(s: ReturnType<typeof setup>, recorder: { preload: string; marker: string }, args: string[]) {
+  const cliPath = resolve(import.meta.dirname, "..", "src", "cli.ts");
+  return spawnSync(process.execPath, ["--import", recorder.preload, cliPath, "dispatch", ...args], {
+    encoding: "utf8",
+    env: { ...s.env, ARGV_MARKER: recorder.marker },
+  });
+}
+
+test("dispatch --backend passes the backend to every child router", (t) => {
+  const s = setup(t);
+  const recorder = argvRecorder(s.root);
+  const file = writeBatch(s.root, {
+    batch_id: "b-backend-flag",
+    tasks: [
+      { id: "t1", agent: "alpha", cwd: s.root, prompt: "ONE" },
+      { id: "t2", role: "safe", cwd: s.root, prompt: "TWO" },
+    ],
+  });
+  const res = dispatchWithArgv(s, recorder, ["--backend", "subprocess", "-f", file]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /### t1 \(alpha\/default\)\n\nONE/);
+  assert.match(res.stdout, /### t2 \(alpha\/default\)\n\nTWO/);
+  const backends = childArgvs(recorder.marker).map(backendOf);
+  assert.deepEqual(backends, ["subprocess", "subprocess"]);
+});
+
+test("a task backend overrides dispatch --backend (box flag, subprocess task)", (t) => {
+  const s = setup(t);
+  const recorder = argvRecorder(s.root);
+  const file = writeBatch(s.root, {
+    batch_id: "b-backend-task",
+    tasks: [{ id: "t1", agent: "alpha", backend: "subprocess", cwd: s.root, prompt: "TASK_WINS" }],
+  });
+  const res = dispatchWithArgv(s, recorder, ["--backend", "box", "-f", file]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /TASK_WINS/);
+  assert.deepEqual(childArgvs(recorder.marker).map(backendOf), ["subprocess"]);
+});
+
+test("dispatch without any backend leaves the choice to the child's config", (t) => {
+  const s = setup(t);
+  const recorder = argvRecorder(s.root);
+  const file = writeBatch(s.root, {
+    batch_id: "b-backend-none",
+    tasks: [{ id: "t1", agent: "alpha", cwd: s.root, prompt: "NO_BACKEND" }],
+  });
+  const res = dispatchWithArgv(s, recorder, ["-f", file]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(childArgvs(recorder.marker).map(backendOf), [null]);
+});
+
+test("dispatch rejects an unknown backend in the flag or a task before starting any child", (t) => {
+  const s = setup(t);
+  const marker = join(s.root, "marker.log");
+  const env = { ...s.env, STUB_MARKER: marker };
+  const good = writeBatch(s.root, { tasks: [{ id: "t1", agent: "alpha", cwd: s.root, prompt: "X" }] }, "good.json");
+  const flag = runWithInput(["dispatch", "--backend", "bogus", "-f", good], env);
+  assert.equal(flag.status, 2);
+  assert.match(flag.stderr, /\[ask-agent\] dispatch: --backend: must be one of hc, herdr, live, box, subprocess/);
+  const missing = runWithInput(["dispatch", "-f", good, "--backend"], env);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /usage: ask-agent dispatch \[-f FILE \| -\] \[--backend BACKEND\] \[--json\]/);
+  const bad = writeBatch(s.root, { tasks: [{ id: "t1", agent: "alpha", backend: "bogus", cwd: s.root, prompt: "X" }] }, "bad.json");
+  const task = runWithInput(["dispatch", "-f", bad], env);
+  assert.equal(task.status, 2);
+  assert.match(task.stderr, /tasks\[0\]\.backend: must be one of hc, herdr, live, box, subprocess/);
+  assert.equal(existsSync(marker), false, "no child may start");
+});

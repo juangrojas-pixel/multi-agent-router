@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import type { Config } from "./config.ts";
+import { backends, type Config } from "./config.ts";
 import { resolveRole } from "./roles.ts";
 import { modelProblem } from "./run.ts";
 
@@ -18,6 +18,7 @@ type DispatchTask = {
   client?: boolean;
   fallback?: boolean;
   reason?: string;
+  backend?: string;
 };
 
 type TaskOutcome = {
@@ -38,7 +39,8 @@ export type DispatchReceipt = {
   answer: string;
 };
 
-const usage = "usage: ask-agent dispatch [-f FILE | -] [--json]";
+const usage = "usage: ask-agent dispatch [-f FILE | -] [--backend BACKEND] [--json]";
+const backendError = `must be one of ${backends.join(", ")}`;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -123,6 +125,9 @@ function validateBatch(
     if (item.reason !== undefined && typeof item.reason !== "string") {
       return { ok: false, error: `${prefix}.reason: must be a string` };
     }
+    if (item.backend !== undefined && (typeof item.backend !== "string" || !backends.includes(item.backend))) {
+      return { ok: false, error: `${prefix}.backend: ${backendError}` };
+    }
 
     if (hasAgent) {
       const agent = item.agent as string;
@@ -187,18 +192,24 @@ function validateBatch(
       ...(item.client !== undefined ? { client: item.client } : {}),
       ...(item.fallback !== undefined ? { fallback: item.fallback } : {}),
       ...(item.reason !== undefined ? { reason: item.reason } : {}),
+      ...(item.backend !== undefined ? { backend: item.backend as string } : {}),
     });
   }
 
   return { ok: true, batchId, tasks };
 }
 
-function runTask(task: DispatchTask, batchId: string, cliPath: string): Promise<TaskOutcome> {
+// The task's own backend wins over the batch-wide --backend; with neither, the child router
+// resolves it from config (agents.<id>.backend, then backend), as a direct call would.
+function runTask(task: DispatchTask, batchId: string, cliPath: string, batchBackend?: string): Promise<TaskOutcome> {
+  const backend = task.backend ?? batchBackend;
+  const backendArgs = backend ? ["--backend", backend] : [];
   const childArgs = task.agent
     ? [
       cliPath,
       "-a", task.agent,
       ...(task.model ? ["-m", task.model] : []),
+      ...backendArgs,
       "--task", task.id,
       ...(task.reason ? ["--reason", task.reason] : []),
       "-C", task.cwd,
@@ -207,6 +218,7 @@ function runTask(task: DispatchTask, batchId: string, cliPath: string): Promise<
     : [
       cliPath,
       "-r", task.role!,
+      ...backendArgs,
       "--task", task.id,
       ...(task.reason ? ["--reason", task.reason] : []),
       "-C", task.cwd,
@@ -245,7 +257,7 @@ function usedAgent(stderr: string, config: Config): string | null {
   return agent;
 }
 
-// `ask-agent dispatch [-f FILE | -] [--json]` (specs/002-agentic-dispatcher/contracts/cli.md).
+// `ask-agent dispatch [-f FILE | -] [--backend BACKEND] [--json]` (specs/002-agentic-dispatcher/contracts/cli.md).
 export async function dispatchCommand(config: Config, args: string[]): Promise<number> {
   function error(message: string): number {
     process.stderr.write(`[ask-agent] dispatch: ${message}\n`);
@@ -254,6 +266,7 @@ export async function dispatchCommand(config: Config, args: string[]): Promise<n
 
   let source: string | undefined;
   let json = false;
+  let batchBackend: string | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -264,6 +277,11 @@ export async function dispatchCommand(config: Config, args: string[]): Promise<n
     } else if (arg === "-") {
       if (source !== undefined) return error(usage);
       source = "-";
+    } else if (arg === "--backend") {
+      const value = args[++i];
+      if (!value || batchBackend !== undefined) return error(usage);
+      if (!backends.includes(value)) return error(`--backend: ${backendError}`);
+      batchBackend = value;
     } else if (arg === "--json") {
       json = true;
     } else {
@@ -300,7 +318,7 @@ export async function dispatchCommand(config: Config, args: string[]): Promise<n
     while (true) {
       const current = nextIndex++;
       if (current >= tasks.length) return;
-      outcomes[current] = await runTask(tasks[current], batchId, cliPath);
+      outcomes[current] = await runTask(tasks[current], batchId, cliPath, batchBackend);
     }
   }
 

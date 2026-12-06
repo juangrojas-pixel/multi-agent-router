@@ -175,7 +175,7 @@ for (let index = 0; index < args.length; index += 1) {
       "  ask-agent catalog [-a AGENT] [--refresh] [--json]             usable models per agent, with status and quota",
       "  ask-agent preflight [--json] [--update] [--refresh]           versions, quotas, models, data freshness; latest versions and model lists are cached for a day (--refresh checks now); --update runs update_cmd for outdated agents, then re-checks",
       "  ask-agent candidates --kind K --tier T [--size s|m|l] [--client] [-n N] [--json]  agent/model pairs, cheapest capable first",
-      "  ask-agent dispatch [-f FILE | -] [--json]                     run a batch of distinct tasks in parallel, one receipt each",
+      "  ask-agent dispatch [-f FILE | -] [--backend BACKEND] [--json] run a batch of distinct tasks in parallel, one receipt each",
       "  ask-agent reset [AGENT]                                       clear cooldowns",
       "  ask-agent runs [N] [-a AGENT]                                 run history (runs.jsonl)",
       "Tiers: think | execute | draft (see agents.json). Prompt is read from stdin if omitted.",

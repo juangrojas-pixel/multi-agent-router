@@ -42,6 +42,10 @@ const cases: Array<[string, object, string]> = [
     "config: routing.on_none: must be one of silent, guidance"],
   ["unknown routing.enforce value", { routing: { enforce: "always" } },
     "config: routing.enforce: must be one of off, log, block"],
+  ["routing rule min_chars given as a string", { routing: { rules: [{ id: "a", min_chars: "30" }] } },
+    "config: routing.rules[0].min_chars: must be a non-negative integer"],
+  ["routing rule min_chars negative", { routing: { rules: [{ id: "a", min_chars: -1 }] } },
+    "config: routing.rules[0].min_chars: must be a non-negative integer"],
   // Agentic dispatcher keys (specs/002-agentic-dispatcher/data-model.md).
   ["empty capability tiers", { capability_tiers: [] },
     "config: capability_tiers: must be a non-empty list of unique names"],

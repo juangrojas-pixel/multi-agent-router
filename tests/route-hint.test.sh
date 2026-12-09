@@ -158,6 +158,25 @@ out="$(rcontext "zzrolecheck please")"
 [[ "$out" == *'ROUTE NOW'* && "$out" == *'ask-agent -r coder -C <dir>'* && "$out" != *'ask-agent -a'* && "$out" == *'VERIFY-IT'* ]]
 check "role rule routes with ask-agent -r" $?
 [[ "$(tail -n 1 "$LOG" | jq -r '.role')" == coder ]]; check "role rule logs its role" $?
+
+# A rule with min_chars skips prompts shorter than that; the next matching rule (or none) applies.
+MINCFG="$SCRATCH/min.json"
+jq '.routing.rules = [{id: "min-test", match: "zzmincheck", agent: "codex", min_chars: 30}] + .routing.rules' \
+  "$ROOT/agents.json" >"$MINCFG"
+mcontext() { jq -n --arg p "$1" '{prompt: $p}' | ASK_AGENT_CONFIG="$MINCFG" "$HINT" | jq -r '.hookSpecificOutput.additionalContext // ""'; }
+out="$(mcontext "zzmincheck short")"
+[[ "$out" != *'ask-agent -a codex'* ]]; check "short prompt skips a min_chars rule" $?
+[[ "$(last_rule)" != min-test ]]; check "short prompt does not log the min_chars rule" $?
+out="$(mcontext "zzmincheck with a prompt long enough to count")"
+[[ "$out" == *'ask-agent -a codex'* ]]; check "long prompt matches a min_chars rule" $?
+[[ "$(last_rule)" == min-test ]]; check "long prompt logs the min_chars rule" $?
+out="$(mcontext "zzmincheck exactly thirty char")"
+[[ "$out" == *'ask-agent -a codex'* ]]; check "prompt of exactly min_chars matches" $?
+out="$(mcontext "zzmincheck exactly thirty cha")"
+[[ "$out" != *'ask-agent -a codex'* ]]; check "prompt one below min_chars is skipped" $?
+# Rules without min_chars keep matching short prompts (default 0).
+out="$(context "cual es la mejor ruta")"
+[[ "$(last_rule)" == design ]]; check "rule without min_chars matches a short prompt" $?
 out="$(rcontext "que conviene mas para esta arquitectura")"
 [[ "$out" == *'ask-agent -a gentle-shell -C <dir>'* ]]; check "agent rule unchanged next to a role rule" $?
 

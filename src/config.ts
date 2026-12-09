@@ -33,7 +33,7 @@ export type BenchmarkSource = {
 };
 export type Config = {
   cooldown_seconds?: number; default_tier?: string; tiers?: Record<string, string[]>; agents: Record<string, Agent>;
-  roles?: Record<string, Role>; orchestrator?: { agent: string }; routing?: { notes?: string; general?: string; on_none?: string; enforce?: string; rules?: Array<{ role?: string }> };
+  roles?: Record<string, Role>; orchestrator?: { agent: string }; routing?: { notes?: string; general?: string; on_none?: string; enforce?: string; rules?: Array<{ role?: string; min_chars?: unknown }> };
   prompt_preamble?: string; backend?: string;
   box_command?: string; box_deny?: string[];
   capability_tiers?: string[]; kinds?: string[]; sizes?: Record<string, number>; cost_ceiling?: number;
@@ -104,6 +104,8 @@ export function validateConfig(config: Config): string | null {
   if (enforce !== undefined && !["off", "log", "block"].includes(enforce)) return "routing.enforce: must be one of off, log, block";
   for (const [index, rule] of (config.routing?.rules ?? []).entries()) {
     if (rule.role !== undefined && !config.roles?.[rule.role]) return `routing.rules[${index}].role: unknown role: ${rule.role}`;
+    if (rule.min_chars !== undefined && !(Number.isInteger(rule.min_chars) && (rule.min_chars as number) >= 0))
+      return `routing.rules[${index}].min_chars: must be a non-negative integer`;
   }
   return null;
 }

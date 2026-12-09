@@ -42,10 +42,11 @@ cfg="$(ASK_AGENT_CONFIG="$CONFIG" "$ROOT/bin/ask-agent-ts" config 2>/dev/null)" 
 [[ "$cfg" =~ [^[:space:]] ]] || cfg="$(<"$CONFIG")"
 
 # First matching rule wins; inline rules come first. A rule names an agent (`ask-agent -a`)
-# or a role (`ask-agent -r`).
+# or a role (`ask-agent -r`). A rule with min_chars skips prompts shorter than that, so short
+# conversational follow-ups ("me conviene?") are not routed.
 decision="$(jq -c --arg p "$prompt" '
   .routing as $r
-  | ([$r.rules[] | select(.match as $m | $p | test($m; "i"))] | first) as $hit
+  | ([$r.rules[] | select(($p | length) >= (.min_chars // 0)) | select(.match as $m | $p | test($m; "i"))] | first) as $hit
   | if $hit == null then {rule: "none", agent: null, text: null}
     elif $hit.agent == null and $hit.role == null then {rule: $hit.id, agent: null, text: null}
     else ($hit.agent // $hit.role) as $who

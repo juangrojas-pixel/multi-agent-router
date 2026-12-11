@@ -1,0 +1,4 @@
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Checking."},{"type":"toolCall","name":"example","arguments":{}}],"model":"example-model","usage":{"input":12,"output":3},"stopReason":"toolUse"}}
+{"type":"message_end","message":{"role":"toolResult","content":[{"type":"text","text":"tool output"}]}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"private reasoning"},{"type":"text","text":"ok"}],"model":"example-model","usage":{"input":5,"output":2,"reasoning":4},"stopReason":"stop"}}
+{"type":"turn_end","message":{"role":"assistant","usage":{"input":5,"output":2,"reasoning":4}}}

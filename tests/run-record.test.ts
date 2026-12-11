@@ -3,6 +3,33 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { baseConfig, fixture, runCli, scratchConfig } from "./fixtures/helpers.ts";
+import { commandArgs, parseMeta, parseOutput } from "../src/agents.ts";
+
+const piEvents = readFileSync(fixture("pi-events.jsonl"), "utf8");
+
+test("pi-events returns only the final assistant text and counts each assistant message once", () => {
+  assert.equal(parseOutput("pi-events", piEvents), "ok");
+  assert.deepEqual(parseMeta("pi-events", piEvents), { model: "example-model", tokens_in: 17, tokens_out: 9 });
+});
+
+test("pi-events suppresses an answer on stream and assistant errors", () => {
+  for (const event of [{ type: "error" }, { type: "message_end", message: { role: "assistant", stopReason: "error" } }]) {
+    assert.equal(parseOutput("pi-events", piEvents + JSON.stringify(event)), "");
+  }
+});
+
+test("pi-events without usage returns empty metadata", () => {
+  assert.deepEqual(parseMeta("pi-events", '{"type":"message_end","message":{"role":"assistant"}}'), {});
+});
+
+test("pi-events logs the reported model and usage through the subprocess CLI", () => {
+  const s = scratchConfig(printConfig("pi-events"));
+  const result = runCli(["--backend", "subprocess", "-a", "p", "hello"], { ...s.env, STUB_OUTPUT: piEvents });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "ok\n");
+  const [row] = runs(s.root);
+  assert.deepEqual([row.answer, row.model, row.model_source, row.tokens_in, row.tokens_out], ["ok", "example-model", "reported", 17, 9]);
+});
 
 type AnyConfig = { agents: Record<string, Record<string, unknown>>; roles?: object };
 
@@ -125,13 +152,13 @@ test("regression FR-014: -r ROLE without -m still runs the role's agent and mode
   assert.equal(row.model, "m-big");
 });
 
-test("gentle-shell with a config model and no -m passes --model after --", () => {
-  const config = baseConfig() as AnyConfig;
-  config.agents["gentle-shell"] = { enabled: true, command: fixture("stub-argv"), timeout_seconds: 1, model: "openai-codex/gpt-x-sol" };
-  const s = scratchConfig(config);
-  const result = runCli(["-a", "gentle-shell", "hello"], s.env);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "--\n-p\n--no-session\n--model\nopenai-codex/gpt-x-sol\nhello\n");
+test("pi agent defaults request JSON and keep model forwarding", () => {
+  const agent = { enabled: true, command: "unused" };
+  const codex = commandArgs("codex", agent, "hello", "gpt-example");
+  assert.deepEqual(codex.slice(0, 2), ["--mode", "json"]);
+  assert.deepEqual(codex.slice(-3), ["--model", "gpt-example", "hello"]);
+  assert.deepEqual(commandArgs("gentle-shell", agent, "hello", "gpt-example"),
+    ["--", "--mode", "json", "-p", "--no-session", "--model", "gpt-example", "hello"]);
 });
 
 function printConfig(output: string, model = "m1"): AnyConfig {

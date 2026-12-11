@@ -97,8 +97,8 @@ test("parallel answers like the bash router, including failures", () => {
     default_tier: "execute",
     tiers: { execute: ["codex", "gentle-shell"] },
     agents: {
-      codex: { enabled: true, command: fixture("stub-ok"), timeout_seconds: 5 },
-      "gentle-shell": { enabled: true, command: multi, timeout_seconds: 5 },
+      codex: { enabled: true, command: fixture("stub-ok"), timeout_seconds: 5, output: "text" },
+      "gentle-shell": { enabled: true, command: multi, timeout_seconds: 5, output: "text" },
     },
   });
   const result = runCli(["parallel", "PING"], s.env);

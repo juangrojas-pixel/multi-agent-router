@@ -1,11 +1,11 @@
 import type { Agent } from "./config.ts";
 
-export type BuiltAgent = Agent & { args: string[]; output: "text" | "agy-json" | "opencode-events" | "claude-json" };
+export type BuiltAgent = Agent & { args: string[]; output: NonNullable<Agent["output"]> };
 const defaults: Record<string, Pick<BuiltAgent, "args" | "output" | "model_args">> = {
-  codex: { args: ["-p", "--no-session", "--no-extensions", "--no-skills", "--no-context-files", "{model_args}", "{extra_args}", "{prompt}"], model_args: ["--model", "{model}"], output: "text" },
+  codex: { args: ["--mode", "json", "-p", "--no-session", "--no-extensions", "--no-skills", "--no-context-files", "{model_args}", "{extra_args}", "{prompt}"], model_args: ["--model", "{model}"], output: "pi-events" },
   agy: { args: ["-p", "{prompt}", "--output-format", "json", "--print-timeout", "{timeout}s", "{model_args}", "{extra_args}"], model_args: ["--model", "{model}"], output: "agy-json" },
   opencode: { args: ["run", "--format", "json", "{model_args}", "{extra_args}", "{prompt}"], model_args: ["-m", "{model}"], output: "opencode-events" },
-  "gentle-shell": { args: ["--", "-p", "--no-session", "{model_args}", "{extra_args}", "{prompt}"], model_args: ["--model", "{model}"], output: "text" },
+  "gentle-shell": { args: ["--", "--mode", "json", "-p", "--no-session", "{model_args}", "{extra_args}", "{prompt}"], model_args: ["--model", "{model}"], output: "pi-events" },
 };
 export function buildAgent(id: string, agent: Agent): BuiltAgent {
   const fallback = defaults[id];
@@ -34,16 +34,38 @@ export function commandArgs(id: string, agent: Agent, prompt: string, model: str
   }
   return out;
 }
+function* piEvents(stdout: string) {
+  for (const line of stdout.split("\n")) {
+    try {
+      const event = JSON.parse(line);
+      if (event?.type === "error") yield { error: true };
+      if (event?.type === "message_end" && event.message?.role === "assistant") {
+        const message = event.message;
+        yield { error: message.stopReason === "error" || message.stopReason === "aborted", message };
+      }
+    } catch {} // Ignore non-event lines, as for opencode.
+  }
+}
+
 export function parseOutput(kind: BuiltAgent["output"], stdout: string): string {
   if (kind === "text") return stdout;
   if (kind === "claude-json") { try { const data = JSON.parse(stdout); return data.is_error ? "" : String(data.result ?? ""); } catch { return ""; } }
   if (kind === "agy-json") { try { const data = JSON.parse(stdout); return data.status === "SUCCESS" ? String(data.response ?? "") : ""; } catch { return ""; } }
   let answer = "";
+  if (kind === "pi-events") {
+    for (const { error, message } of piEvents(stdout)) {
+      if (error) return "";
+      if (Array.isArray(message?.content)) {
+        answer = message.content.map((block) => block?.type === "text" ? block.text : "").join("");
+      }
+    }
+    return answer;
+  }
   for (const line of stdout.split("\n")) { try { const data = JSON.parse(line); if (data.type === "error") return ""; if (data.type === "text") answer += String(data.part?.text ?? ""); } catch {} }
   return answer;
 }
 
-// What an agent's output says about the run: the model it reports (claude-json only) and the
+// What an agent's output says about the run: the model it reports (claude-json or pi-events) and the
 // tokens it used (output tokens include thinking/reasoning). Empty for text output.
 export type RunMeta = { model?: string; tokens_in?: number; tokens_out?: number };
 export function parseMeta(kind: BuiltAgent["output"], stdout: string): RunMeta {
@@ -61,6 +83,20 @@ export function parseMeta(kind: BuiltAgent["output"], stdout: string): RunMeta {
       return { tokens_in: num(usage.input_tokens), tokens_out: num(usage.output_tokens) + num(usage.thinking_tokens) };
     }
   } catch { return {}; }
+  if (kind === "pi-events") {
+    let model: string | undefined;
+    let tokensIn = 0; let tokensOut = 0; let seen = false;
+    // message_end is emitted once per message; turn_end and agent_end repeat usage.
+    for (const { message } of piEvents(stdout)) {
+      if (typeof message?.model === "string" && message.model) model = message.model;
+      const usage = message?.usage;
+      if (!usage || ![usage.input, usage.output, usage.reasoning].some((value) => typeof value === "number")) continue;
+      seen = true;
+      tokensIn += num(usage.input);
+      tokensOut += num(usage.output) + num(usage.reasoning);
+    }
+    return seen ? { ...(model ? { model } : {}), tokens_in: tokensIn, tokens_out: tokensOut } : {};
+  }
   if (kind === "opencode-events") {
     let tokensIn = 0; let tokensOut = 0; let seen = false;
     for (const line of stdout.split("\n")) {

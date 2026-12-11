@@ -13,7 +13,7 @@ export type Agent = {
   extra_args?: string[]; prompt_preamble?: string; fallback?: string[]; quota?: { group: string; min_remaining: number };
   args?: string[]; model_args?: string[]; effort_args?: string[];
   models?: string[]; effort_levels?: string[];
-  output?: "text" | "agy-json" | "opencode-events" | "claude-json";
+  output?: "text" | "agy-json" | "opencode-events" | "claude-json" | "pi-events";
   backend?: string;
   live?: LiveConfig;
   box?: BoxConfig;
@@ -42,7 +42,7 @@ export type Config = {
   benchmarks?: { max_age_days?: number; sources?: BenchmarkSource[] };
 };
 
-const outputs = ["text", "agy-json", "opencode-events", "claude-json"];
+const outputs = ["text", "agy-json", "opencode-events", "claude-json", "pi-events"];
 export const listParsers = ["tsv", "lines-first-field", "pi-table"];
 export const benchmarkParsers = ["models-dev", "lmarena-hf", "openrouter", "artificial-analysis", "epoch-zip"];
 

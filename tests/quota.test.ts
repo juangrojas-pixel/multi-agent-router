@@ -62,3 +62,29 @@ test("agy is skipped when its quota group is missing from the usage report", () 
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /skip agy: quota group not found/);
 });
+
+test("a second agy profile (any agent with agy-json output) gets the same quota check", () => {
+  const scratch = scratchConfig({
+    cooldown_seconds: 3600,
+    default_tier: "execute",
+    tiers: { execute: ["agy-work"] },
+    agents: {
+      "agy-work": {
+        enabled: true,
+        command: fixture("stub-agy"),
+        timeout_seconds: 5,
+        args: ["-p", "{prompt}", "--output-format", "json", "--print-timeout", "{timeout}s", "{model_args}", "{extra_args}"],
+        model_args: ["--model", "{model}"],
+        output: "agy-json",
+        quota: { group: "Gemini Models", min_remaining: 0.1 },
+      },
+    },
+  });
+  const usageFile = join(scratch.root, "usage.json");
+  writeFileSync(usageFile, JSON.stringify(usage("Gemini Models", [0.8, 0.05])));
+  const result = runCli(["-a", "agy-work", "hello"], { ...scratch.env, STUB_USAGE: usageFile });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /skip agy-work: quota low \(5% < 10%\)/);
+  const cooldown = JSON.parse(readFileSync(join(scratch.env.XDG_CACHE_HOME!, "multi-agent-router", "cooldown.json"), "utf8"));
+  assert.equal(cooldown["agy-work"], RESET_EPOCH);
+});

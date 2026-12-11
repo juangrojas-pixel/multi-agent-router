@@ -45,7 +45,9 @@ export function available(id: string, config: Config): string | null {
   if (reason) return reason;
   const agent = config.agents[id];
   // The quota probe normally runs the CLI directly; never do so for a Box attempt.
-  if (id === "agy" && agent.quota && !usesBox(id, config)) return agyQuotaReason(agent.command, agent.quota);
+  // Every agy profile (agy itself or a second account with agy-json output) reports usage the same way.
+  const agyLike = id === "agy" || agent.output === "agy-json";
+  if (agyLike && agent.quota && !usesBox(id, config)) return agyQuotaReason(id, agent.command, agent.quota);
   return null;
 }
 
@@ -87,7 +89,7 @@ export function agyUsageLive(command: string): { status: number; stdout: string 
 }
 
 // Asks agy for its usage and cools it down when the configured group is low.
-function agyQuotaReason(command: string, quota: { group: string; min_remaining: number }): string | null {
+function agyQuotaReason(id: string, command: string, quota: { group: string; min_remaining: number }): string | null {
   const usage = agyUsage(command);
   if (usage.status !== 0) return "quota check failed";
   // An empty report has no buckets, as jq reads it in the bash router.
@@ -103,7 +105,7 @@ function agyQuotaReason(command: string, quota: { group: string; min_remaining: 
   if (buckets.length === 0) return "quota group not found";
   const lowest = buckets.reduce((min, bucket) => (bucket.remaining_fraction < min.remaining_fraction ? bucket : min));
   if (lowest.remaining_fraction >= quota.min_remaining) return null;
-  setCooldown("agy", Math.floor(Date.parse(lowest.reset_time) / 1000));
+  setCooldown(id, Math.floor(Date.parse(lowest.reset_time) / 1000));
   const percent = (fraction: number) => Math.floor(fraction * 100);
   return `quota low (${percent(lowest.remaining_fraction)}% < ${percent(quota.min_remaining)}%)`;
 }
